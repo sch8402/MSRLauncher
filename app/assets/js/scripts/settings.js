@@ -3,6 +3,10 @@ const os     = require('os')
 const semver = require('semver')
 
 const DropinModUtil  = require('./assets/js/dropinmodutil')
+const { checkFabricMods } = require('./assets/js/fabric-mod-check')
+const { fetchDistribution: checkLauncherDistribution } = require('./assets/js/distribution-source')
+const { REMOTE_DISTRO_URL: defaultLauncherDistribution } = require('./assets/js/distromanager')
+const { gameDirectory: fabricSettingsDirectory } = require('./assets/js/launchprofiles')
 const { MSFT_OPCODE, MSFT_REPLY_TYPE, MSFT_ERROR } = require('./assets/js/ipcconstants')
 
 const settingsState = {
@@ -723,7 +727,6 @@ async function resolveModsForUI(){
 
     const modStr = parseModulesForUI(distro.getServerById(serv).modules, false, servConf.mods)
 
-    document.getElementById('settingsReqModsContent').innerHTML = modStr.reqMods
     document.getElementById('settingsOptModsContent').innerHTML = modStr.optMods
 }
 
@@ -736,7 +739,6 @@ async function resolveModsForUI(){
  */
 function parseModulesForUI(mdls, submodules, servConf){
 
-    let reqMods = ''
     let optMods = ''
 
     for(const mdl of mdls){
@@ -744,56 +746,35 @@ function parseModulesForUI(mdls, submodules, servConf){
         if(mdl.rawModule.type === Type.ForgeMod || mdl.rawModule.type === Type.LiteMod || mdl.rawModule.type === Type.LiteLoader || mdl.rawModule.type === Type.FabricMod){
 
             if(mdl.getRequired().value){
-
-                reqMods += `<div id="${mdl.getVersionlessMavenIdentifier()}" class="settingsBaseMod settings${submodules ? 'Sub' : ''}Mod" enabled>
-                    <div class="settingsModContent">
-                        <div class="settingsModMainWrapper">
-                            <div class="settingsModStatus"></div>
-                            <div class="settingsModDetails">
-                                <span class="settingsModName">${mdl.rawModule.name}</span>
-                                <span class="settingsModVersion">v${mdl.mavenComponents.version}</span>
-                            </div>
-                        </div>
-                        <label class="toggleSwitch" reqmod>
-                            <input type="checkbox" checked>
-                            <span class="toggleSwitchSlider"></span>
-                        </label>
-                    </div>
-                    ${mdl.subModules.length > 0 ? `<div class="settingsSubModContainer">
-                        ${Object.values(parseModulesForUI(mdl.subModules, true, servConf[mdl.getVersionlessMavenIdentifier()])).join('')}
-                    </div>` : ''}
-                </div>`
-
-            } else {
-
-                const conf = servConf[mdl.getVersionlessMavenIdentifier()]
-                const val = typeof conf === 'object' ? conf.value : conf
-
-                optMods += `<div id="${mdl.getVersionlessMavenIdentifier()}" class="settingsBaseMod settings${submodules ? 'Sub' : ''}Mod" ${val ? 'enabled' : ''}>
-                    <div class="settingsModContent">
-                        <div class="settingsModMainWrapper">
-                            <div class="settingsModStatus"></div>
-                            <div class="settingsModDetails">
-                                <span class="settingsModName">${mdl.rawModule.name}</span>
-                                <span class="settingsModVersion">v${mdl.mavenComponents.version}</span>
-                            </div>
-                        </div>
-                        <label class="toggleSwitch">
-                            <input type="checkbox" formod="${mdl.getVersionlessMavenIdentifier()}" ${val ? 'checked' : ''}>
-                            <span class="toggleSwitchSlider"></span>
-                        </label>
-                    </div>
-                    ${mdl.subModules.length > 0 ? `<div class="settingsSubModContainer">
-                        ${Object.values(parseModulesForUI(mdl.subModules, true, conf.mods)).join('')}
-                    </div>` : ''}
-                </div>`
-
+                continue
             }
+
+            const conf = servConf[mdl.getVersionlessMavenIdentifier()]
+            const val = typeof conf === 'object' ? conf.value : conf
+
+            optMods += `<div id="${mdl.getVersionlessMavenIdentifier()}" class="settingsBaseMod settings${submodules ? 'Sub' : ''}Mod" ${val ? 'enabled' : ''}>
+                <div class="settingsModContent">
+                    <div class="settingsModMainWrapper">
+                        <div class="settingsModStatus"></div>
+                        <div class="settingsModDetails">
+                            <span class="settingsModName">${mdl.rawModule.name}</span>
+                            <span class="settingsModVersion">v${mdl.mavenComponents.version}</span>
+                        </div>
+                    </div>
+                    <label class="toggleSwitch">
+                        <input type="checkbox" formod="${mdl.getVersionlessMavenIdentifier()}" ${val ? 'checked' : ''}>
+                        <span class="toggleSwitchSlider"></span>
+                    </label>
+                </div>
+                ${mdl.subModules.length > 0 ? `<div class="settingsSubModContainer">
+                    ${Object.values(parseModulesForUI(mdl.subModules, true, conf.mods)).join('')}
+                </div>` : ''}
+            </div>`
+
         }
     }
 
     return {
-        reqMods,
         optMods
     }
 
@@ -862,25 +843,27 @@ let CACHE_DROPIN_MODS
  */
 async function resolveDropinModsForUI(){
     const serv = (await DistroAPI.getDistribution()).getServerById(ConfigManager.getSelectedServer())
-    CACHE_SETTINGS_MODS_DIR = path.join(ConfigManager.getInstanceDirectory(), serv.rawServer.id, 'mods')
+    CACHE_SETTINGS_MODS_DIR = path.join(fabricSettingsDirectory(ConfigManager.getInstanceDirectory(), serv.rawServer.id, true), 'mods')
     CACHE_DROPIN_MODS = DropinModUtil.scanForDropinMods(CACHE_SETTINGS_MODS_DIR, serv.rawServer.minecraftVersion)
 
+    const compatibility = checkFabricMods(CACHE_SETTINGS_MODS_DIR, CACHE_DROPIN_MODS, serv.rawServer.minecraftVersion)
     let dropinMods = ''
 
-    for(dropin of CACHE_DROPIN_MODS){
-        dropinMods += `<div id="${dropin.fullName}" class="settingsBaseMod settingsDropinMod" ${!dropin.disabled ? 'enabled' : ''}>
+    for(const dropin of CACHE_DROPIN_MODS){
+        dropinMods += `<div id="${escapeLauncherHTML(dropin.fullName)}" class="settingsBaseMod settingsDropinMod" ${!dropin.disabled ? 'enabled' : ''}>
                     <div class="settingsModContent">
                         <div class="settingsModMainWrapper">
                             <div class="settingsModStatus"></div>
                             <div class="settingsModDetails">
-                                <span class="settingsModName">${dropin.name}</span>
+                                <span class="settingsModName">${escapeLauncherHTML(dropin.name)}</span>
+                                <span class="settingsModCompatibility">${escapeLauncherHTML(compatibility.get(dropin.fullName))}</span>
                                 <div class="settingsDropinRemoveWrapper">
-                                    <button class="settingsDropinRemoveButton" remmod="${dropin.fullName}">${Lang.queryJS('settings.dropinMods.removeButton')}</button>
+                                    <button class="settingsDropinRemoveButton" remmod="${escapeLauncherHTML(dropin.fullName)}">${Lang.queryJS('settings.dropinMods.removeButton')}</button>
                                 </div>
                             </div>
                         </div>
                         <label class="toggleSwitch">
-                            <input type="checkbox" formod="${dropin.fullName}" dropin ${!dropin.disabled ? 'checked' : ''}>
+                            <input type="checkbox" formod="${escapeLauncherHTML(dropin.fullName)}" dropin ${!dropin.disabled ? 'checked' : ''}>
                             <span class="toggleSwitchSlider"></span>
                         </label>
                     </div>
@@ -1001,7 +984,7 @@ let CACHE_SELECTED_SHADERPACK
  */
 async function resolveShaderpacksForUI(){
     const serv = (await DistroAPI.getDistribution()).getServerById(ConfigManager.getSelectedServer())
-    CACHE_SETTINGS_INSTANCE_DIR = path.join(ConfigManager.getInstanceDirectory(), serv.rawServer.id)
+    CACHE_SETTINGS_INSTANCE_DIR = fabricSettingsDirectory(ConfigManager.getInstanceDirectory(), serv.rawServer.id, true)
     CACHE_SHADERPACKS = DropinModUtil.scanForShaderpacks(CACHE_SETTINGS_INSTANCE_DIR)
     CACHE_SELECTED_SHADERPACK = DropinModUtil.getEnabledShaderpack(CACHE_SETTINGS_INSTANCE_DIR)
 
@@ -1080,13 +1063,13 @@ async function loadSelectedServerOnModsTab(){
 
     for(const el of document.getElementsByClassName('settingsSelServContent')) {
         el.innerHTML = `
-            <img class="serverListingImg" src="${serv.rawServer.icon}"/>
+            <img class="serverListingImg" src="${escapeLauncherHTML(serv.rawServer.icon)}"/>
             <div class="serverListingDetails">
-                <span class="serverListingName">${serv.rawServer.name}</span>
-                <span class="serverListingDescription">${serv.rawServer.description}</span>
+                <span class="serverListingName">${escapeLauncherHTML(serv.rawServer.name)}</span>
+                <span class="serverListingDescription">${escapeLauncherHTML(serv.rawServer.description)}</span>
                 <div class="serverListingInfo">
                     <div class="serverListingVersion">${serv.rawServer.minecraftVersion}</div>
-                    <div class="serverListingRevision">${serv.rawServer.version}</div>
+                    <div class="serverListingRevision">${escapeLauncherHTML(serv.rawServer.version)}</div>
                     ${serv.rawServer.mainServer ? `<div class="serverListingStarWrapper">
                         <svg id="Layer_1" viewBox="0 0 107.45 104.74" width="20px" height="20px">
                             <defs>
@@ -1174,9 +1157,9 @@ settingsMinRAMRange.onchange = (e) => {
 
     // Change range bar color based on the selected value.
     if(sMinV >= max/2){
-        bar.style.background = '#e86060'
+        bar.style.background = 'var(--guild-danger, #e86060)'
     } else if(sMinV >= max/4) {
-        bar.style.background = '#e8e18b'
+        bar.style.background = 'var(--guild-warning, #e8e18b)'
     } else {
         bar.style.background = null
     }
@@ -1206,9 +1189,9 @@ settingsMaxRAMRange.onchange = (e) => {
 
     // Change range bar color based on the selected value.
     if(sMaxV >= max/2){
-        bar.style.background = '#e86060'
+        bar.style.background = 'var(--guild-danger, #e86060)'
     } else if(sMaxV >= max/4) {
-        bar.style.background = '#e8e18b'
+        bar.style.background = 'var(--guild-warning, #e8e18b)'
     } else {
         bar.style.background = null
     }
@@ -1436,8 +1419,8 @@ function populateVersionInformation(version, valueElement, titleElement, checkEl
     valueElement.innerHTML = version
     if(isPrerelease(version)){
         titleElement.innerHTML = Lang.queryJS('settings.about.preReleaseTitle')
-        titleElement.style.color = '#ff886d'
-        checkElement.style.background = '#ff886d'
+        titleElement.style.color = 'var(--guild-warning, #ff886d)'
+        checkElement.style.background = 'var(--guild-warning, #ff886d)'
     } else {
         titleElement.innerHTML = Lang.queryJS('settings.about.stableReleaseTitle')
         titleElement.style.color = null
@@ -1524,7 +1507,7 @@ function settingsUpdateButtonStatus(text, disabled = false, handler = null){
  * 
  * @param {Object} data The update data.
  */
-function populateSettingsUpdateInformation(data){
+function populateSettingsUpdateInformation(data, checked = false){
     if(data != null){
         settingsUpdateTitle.innerHTML = isPrerelease(data.version) ? Lang.queryJS('settings.updates.newPreReleaseTitle') : Lang.queryJS('settings.updates.newReleaseTitle')
         settingsUpdateChangelogCont.style.display = null
@@ -1540,7 +1523,7 @@ function populateSettingsUpdateInformation(data){
             settingsUpdateButtonStatus(Lang.queryJS('settings.updates.downloadingButton'), true)
         }
     } else {
-        settingsUpdateTitle.innerHTML = Lang.queryJS('settings.updates.latestVersionTitle')
+        settingsUpdateTitle.innerHTML = Lang.queryJS(checked ? 'settings.updates.latestVersionTitle' : 'settings.updates.readyToCheckTitle')
         settingsUpdateChangelogCont.style.display = 'none'
         populateVersionInformation(remote.app.getVersion(), settingsUpdateVersionValue, settingsUpdateVersionTitle, settingsUpdateVersionCheck)
         settingsUpdateButtonStatus(Lang.queryJS('settings.updates.checkForUpdatesButton'), false, () => {
@@ -1550,6 +1533,11 @@ function populateSettingsUpdateInformation(data){
             }
         })
     }
+}
+
+function showSettingsUpdateCheckFailure(){
+    populateSettingsUpdateInformation(null)
+    settingsUpdateTitle.innerHTML = Lang.queryJS('settings.updates.checkFailedTitle')
 }
 
 /**
@@ -1570,7 +1558,75 @@ function prepareUpdateTab(data = null){
   * 
   * @param {boolean} first Whether or not it is the first load.
   */
+const settingsDistributionURL = document.getElementById('settingsDistributionURL')
+const settingsDistributionStatus = document.getElementById('settingsDistributionStatus')
+const settingsDistributionCheck = document.getElementById('settingsDistributionCheck')
+const settingsDistributionApply = document.getElementById('settingsDistributionApply')
+const settingsRepairRun = document.getElementById('settingsRepairRun')
+const settingsRepairProfile = document.getElementById('settingsRepairProfile')
+const settingsRepairStatus = document.getElementById('settingsRepairStatus')
+const settingsLaunchRecord = document.getElementById('settingsLaunchRecord')
+
+async function handleDistributionSetting(apply){
+    const input = settingsDistributionURL.value.trim()
+    settingsDistributionCheck.disabled = true
+    settingsDistributionApply.disabled = true
+    settingsDistributionURL.disabled = true
+    settingsDistributionStatus.textContent = '연결 확인 중…'
+    try {
+        if(apply){
+            if(gameFileWorkActive){
+                settingsDistributionStatus.textContent = '게임 파일 작업이 끝난 뒤 다시 시도하세요.'
+                return
+            }
+            const data = await DistroAPI.changeSource(input)
+            settingsDistributionURL.value = ConfigManager.getDistributionURL()
+            onDistroRefresh(data)
+        } else {
+            await checkLauncherDistribution(input || defaultLauncherDistribution)
+        }
+        settingsDistributionStatus.textContent = apply ? '배포 주소를 적용했습니다.' : '연결 및 설정 형식 확인 완료'
+    } catch(err){
+        settingsDistributionStatus.textContent = '연결 실패. 로그인 없이 HTTPS로 열리는 Minecraft 26.3 배포 JSON 주소인지 확인하세요.'
+    } finally {
+        settingsDistributionCheck.disabled = false
+        settingsDistributionApply.disabled = false
+        settingsDistributionURL.disabled = false
+    }
+}
+
+settingsDistributionCheck.onclick = () => handleDistributionSetting(false)
+settingsDistributionApply.onclick = () => handleDistributionSetting(true)
+
+settingsRepairRun.onclick = async () => {
+    settingsRepairRun.disabled = true
+    settingsRepairProfile.disabled = true
+    try {
+        await repairSelectedGameProfile(settingsRepairProfile.value, message => {
+            settingsRepairStatus.textContent = message
+        })
+    } finally {
+        settingsRepairRun.disabled = false
+        settingsRepairProfile.disabled = false
+    }
+}
+
+document.getElementById('settingsLaunchRecordCopy').onclick = () => {
+    const report = readLaunchRecord()
+    settingsLaunchRecord.value = report
+    require('electron').clipboard.writeText(report)
+    document.getElementById('settingsLaunchRecordStatus').textContent = '복사됨'
+}
+
 async function prepareSettings(first = false) {
+    if(!settingsDistributionURL.disabled){
+        settingsDistributionURL.value = ConfigManager.getDistributionURL()
+        settingsDistributionURL.placeholder = defaultLauncherDistribution
+    }
+    if(!settingsRepairRun.disabled){
+        settingsRepairProfile.value = launcherProfile.value
+    }
+    settingsLaunchRecord.value = readLaunchRecord()
     if(first){
         setupSettingsTabs()
         initSettingsValidators()

@@ -1477,6 +1477,91 @@ input:checked + .toggleSwitchSlider:before {
     color: rgba(255, 255, 255, 0.75);
 }
 
+/* Launcher settings maintenance controls. */
+.settingsMaintenance {
+    margin-top: 0;
+}
+
+.settingsMaintenanceRow {
+    min-width: 0;
+}
+
+.settingsMaintenanceRowCompact {
+    max-width: 250px;
+}
+
+#settingsContainer .settingsMaintenanceInput {
+    box-sizing: border-box;
+    flex: 1;
+    min-width: 0;
+    height: 42px;
+    border: 1px solid rgba(126, 126, 126, 0.57);
+    border-radius: 3px 0 0 3px !important;
+    background: rgba(0, 0, 0, 0.25);
+    color: #fff;
+    color-scheme: dark;
+    font-family: 'Pretendard Medium';
+}
+
+#settingsDistributionURL::placeholder {
+    color: #c7c7c7;
+}
+
+.settingsMaintenance .settingsFileSelButton {
+    min-height: 42px;
+    padding-inline: 10px;
+    font-family: 'Pretendard Medium';
+}
+
+.settingsMaintenance .settingsMaintenanceSecondary {
+    border-radius: 0;
+    border-right: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.settingsMaintenance .settingsMaintenanceStandalone {
+    min-height: 30px;
+    border-radius: 3px;
+}
+
+.settingsMaintenance .settingsFileSelButton:focus-visible,
+#settingsContainer .settingsMaintenanceInput:focus-visible,
+#settingsLaunchRecord:focus-visible {
+    outline: 1px solid rgba(255, 255, 255, 0.85);
+    outline-offset: -2px;
+}
+
+.settingsMaintenance .settingsFileSelButton:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.settingsMaintenanceHeadline {
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+#settingsLaunchRecord {
+    box-sizing: border-box;
+    width: 90%;
+    min-height: 92px;
+    padding: 8px 10px;
+    border-radius: 3px;
+    border: 1px solid rgba(126, 126, 126, 0.57);
+    background: rgba(0, 0, 0, 0.25);
+    color: #e8e8e8;
+    font: 12px/1.5 'Pretendard Medium', sans-serif;
+    resize: vertical;
+}
+
+.settingsMaintenance .settingsMaintenanceStatus {
+    margin-top: -10px;
+}
+
+.settingsMaintenanceStatus:empty {
+    display: none;
+}
+
 /* Description for the file selector. */
 .settingsFileSelDesc {
     font-size: 10px;
@@ -1960,6 +2045,13 @@ input:checked + .toggleSwitchSlider:before {
 }
 .settingsSelectOptions div:last-child {
     border-bottom: none;
+}
+
+.settingsModCompatibility {
+    color: #c7c7c7;
+    font-family: 'Pretendard Medium';
+    font-size: 12px;
+    overflow-wrap: anywhere;
 }
 
 /* Hover + selected styles. */
@@ -2497,8 +2589,9 @@ input:checked + .toggleSwitchSlider:before {
     position: relative;
     top: 25px;
     display: inline-flex;
+    align-items: flex-start;
     line-height: 24px;
-    left: 50px;
+    padding-inline: 12px;
 }
 #landingContainer > #lower > #center {
     position: relative;
@@ -2509,12 +2602,7 @@ input:checked + .toggleSwitchSlider:before {
     display: inline-flex;
     justify-content: center;
 }
-#landingContainer > #lower > #center #content {
-    position: relative;
-    z-index: 500;
-    transition: top 2s ease;
-    top: 10px;
-}
+
 #landingContainer > #lower > #right {
     position: relative;
     transition: top 2s ease;
@@ -3087,26 +3175,31 @@ input:checked + .toggleSwitchSlider:before {
     outline: none;
 }
 
-#settingsMediaContainer {
+.landingTool {
     position: relative;
 }
 
 /* Settings icon colors. */
 #settingsSVG {
     stroke: #ffffff;
+}
+.landingToolIcon {
     height: 15px;
 }
-.mediaButton:hover #settingsSVG,
-.mediaButton:focus #settingsSVG,
-.mediaButton:active #settingsSVG {
+.mediaButton:hover .landingToolIcon,
+.mediaButton:focus .landingToolIcon,
+.mediaButton:active .landingToolIcon {
     height: 23px;
 }
 
 /* Settings tooltip styles. */
-#settingsTooltip {
+.landingToolTooltip {
     visibility: hidden;
     opacity: 0;
-    width: 75px;
+    min-width: 75px;
+    padding-inline: 6px;
+    box-sizing: border-box;
+    white-space: nowrap;
     height: 20px;
     background-color: rgba(0, 0, 0, 0.75);
     text-align: center;
@@ -3118,7 +3211,7 @@ input:checked + .toggleSwitchSlider:before {
     line-height: 20px;
     transition: visibility 0s linear 0.25s, opacity 0.25s ease;
 }
-#settingsTooltip::after {
+.landingToolTooltip::after {
     content: " ";
     position: absolute;
     top: 50%;
@@ -3128,9 +3221,9 @@ input:checked + .toggleSwitchSlider:before {
     border-style: solid;
     border-color: transparent transparent transparent rgba(0, 0, 0, 0.75);
 }
-.mediaButton:hover #settingsTooltip,
-.mediaButton:focus #settingsTooltip,
-.mediaButton:active #settingsTooltip {
+.mediaButton:hover .landingToolTooltip,
+.mediaButton:focus .landingToolTooltip,
+.mediaButton:active .landingToolTooltip {
     visibility: visible;
     opacity: 1;
     transition-delay:0s;
@@ -3202,17 +3295,156 @@ input:checked + .toggleSwitchSlider:before {
 
 /* Maintains maximum width on the status bar. */
 #server_status_wrapper {
+    position: relative;
     display: inline-flex;
-    width: 75px;
+    min-width: 75px;
+    white-space: nowrap;
+}
+
+#server_status_ping {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 100%;
+    color: #c4c4c4;
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 2px #000;
+}
+
+#server_status_light {
+    color: #848484;
+    font-family: sans-serif;
+    font-size: 24px;
+    line-height: 24px;
+    margin-inline-start: 8px;
+}
+
+#server_status_light[data-state="offline"] {
+    color: #f26b68;
+}
+
+#refreshMinecraftServerStatus {
+    flex: 0 0 26px;
+    justify-content: center;
+    margin-inline-start: 5px;
+    height: 24px;
+}
+
+#serverRefreshSVG {
+    fill: none;
+    stroke: #fff;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    width: 14px;
+    height: 14px;
+}
+
+#refreshMinecraftServerStatus:not(:disabled):hover #serverRefreshSVG,
+#refreshMinecraftServerStatus:focus-visible #serverRefreshSVG {
+    transform: scale(1.25);
+}
+
+#refreshMinecraftServerStatus:focus-visible {
+    outline: 1px solid #fff;
+    border-radius: 3px;
+}
+
+#refreshMinecraftServerStatus[aria-busy="true"] #serverRefreshSVG {
+    animation: rotating 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #refreshMinecraftServerStatus[aria-busy="true"] #serverRefreshSVG {
+        animation: none;
+    }
+}
+
+#refreshMinecraftServerStatus:disabled {
+    opacity: 0.45;
+}
+
+#refreshMinecraftServerStatus:disabled #serverRefreshSVG {
+    cursor: default;
 }
 
 /* Span which displays the player count of the selected server. */
 #player_count {
-    color: #949494;
-    font-size: 8px;
+    color: #ddd;
+    font-size: 10px;
     font-weight: 900;
     text-shadow: 0px 0px 20px #949494;
     margin-left: 10px;
+}
+
+#launcherProfileControls {
+    position: relative;
+    top: 25px;
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 10px;
+    min-height: 24px;
+}
+
+.landingInlineButton {
+    background: none;
+    border: none;
+    color: #fff;
+    cursor: pointer;
+    font-family: 'Pretendard Medium';
+    line-height: 24px;
+    padding: 0;
+    transition: color 0.25s ease, text-shadow 0.25s ease;
+}
+
+.landingInlineButton:hover,
+.landingInlineButton:focus-visible {
+    text-shadow: 0 0 20px #fff, 0 0 20px #fff;
+}
+
+.landingInlineButton:focus-visible {
+    outline: 1px solid #bebcbb;
+    outline-offset: 3px;
+}
+
+.landingInlineButton:active,
+.landingInlineButton:disabled {
+    color: #c7c7c7;
+}
+
+.landingInlineButton:disabled {
+    cursor: default;
+}
+
+#launcherProfile {
+    color-scheme: dark;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid rgba(126, 126, 126, 0.57);
+    border-radius: 3px;
+    padding: 2px 6px;
+}
+
+#launcherNotice {
+    align-self: flex-start;
+    width: min(100%, 380px);
+    margin: 26px auto 0;
+    padding: 9px 12px;
+    background: rgba(0, 0, 0, 0.75);
+    color: #fff;
+    border-radius: 4px;
+}
+
+#launcherNoticeMessage {
+    margin-top: 4px;
+    font-family: 'Pretendard Medium';
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+#launcherNoticeMessage .landingInlineButton {
+    text-decoration: underline;
 }
 
 /* Wrapper container for the mojang status bar. */

@@ -9,6 +9,8 @@ const os                    = require('os')
 const path                  = require('path')
 
 const ConfigManager            = require('./configmanager')
+const { gameDirectory, fabricLibraries } = require('./launchprofiles')
+const { AZURE_CLIENT_ID }      = require('./ipcconstants')
 
 const logger = LoggerUtil.getLogger('ProcessBuilder')
 
@@ -23,13 +25,16 @@ const logger = LoggerUtil.getLogger('ProcessBuilder')
  */
 class ProcessBuilder {
 
-    constructor(distroServer, vanillaManifest, modManifest, authUser, launcherVersion){
-        this.gameDir = path.join(ConfigManager.getInstanceDirectory(), distroServer.rawServer.id)
+    constructor(distroServer, vanillaManifest, modManifest, authUser, launcherVersion, authXuid = null, allowServerConnect = false){
+        this.useFabricProfile = modManifest?.mainClass === 'net.fabricmc.loader.impl.launch.knot.KnotClient'
+        this.gameDir = gameDirectory(ConfigManager.getInstanceDirectory(), distroServer.rawServer.id, this.useFabricProfile)
         this.commonDir = ConfigManager.getCommonDirectory()
         this.server = distroServer
         this.vanillaManifest = vanillaManifest
         this.modManifest = modManifest
         this.authUser = authUser
+        this.authXuid = authXuid
+        this.allowServerConnect = allowServerConnect
         this.launcherVersion = launcherVersion
         this.forgeModListFile = path.join(this.gameDir, 'forgeMods.list') // 1.13+
         this.fmlDir = path.join(this.gameDir, 'forgeModList.json')
@@ -46,11 +51,14 @@ class ProcessBuilder {
      */
     build(){
         fs.ensureDirSync(this.gameDir)
-        const tempNativePath = path.join(os.tmpdir(), ConfigManager.getTempNativeFolder(), crypto.pseudoRandomBytes(16).toString('hex'))
+        const windows = process.platform === 'win32'
+        const tempNativePath = windows
+            ? fs.mkdtempSync(path.join(os.tmpdir(), 'msrgirin-game-'))
+            : path.join(os.tmpdir(), ConfigManager.getTempNativeFolder(), crypto.randomBytes(16).toString('hex'))
         process.throwDeprecation = true
         this.setupLiteLoader()
         logger.info('Using liteloader:', this.usingLiteLoader)
-        this.usingFabricLoader = this.server.modules.some(mdl => mdl.rawModule.type === Type.Fabric)
+        this.usingFabricLoader = this.useFabricProfile || this.server.modules.some(mdl => mdl.rawModule.type === Type.Fabric)
         logger.info('Using fabric loader:', this.usingFabricLoader)
         const modObj = this.resolveModConfiguration(ConfigManager.getModConfiguration(this.server.rawServer.id).mods, this.server.modules)
         
@@ -66,32 +74,40 @@ class ProcessBuilder {
         const uberModArr = modObj.fMods.concat(modObj.lMods)
         let args = this.constructJVMArguments(uberModArr, tempNativePath)
 
-        if(mcVersionAtLeast('1.13', this.server.rawServer.minecraftVersion)){
+        if(this.modManifest && mcVersionAtLeast('1.13', this.server.rawServer.minecraftVersion)){
             //args = args.concat(this.constructModArguments(modObj.fMods))
             args = args.concat(this.constructModList(modObj.fMods))
         }
 
-        logger.info('Launch Arguments:', args)
+        logger.info('Launching Minecraft', this.vanillaManifest.id)
 
-        const child = child_process.spawn(ConfigManager.getJavaExecutable(this.server.rawServer.id), args, {
-            cwd: this.gameDir,
-            detached: ConfigManager.getLaunchDetached()
-        })
-
-        if(ConfigManager.getLaunchDetached()){
-            child.unref()
+        let child
+        if(windows){
+            const logsDir = path.join(this.gameDir, 'logs')
+            fs.ensureDirSync(logsDir)
+            const logFile = fs.openSync(path.join(logsDir, 'launcher-startup.log'), 'w', 0o600)
+            try {
+                child = child_process.spawn(ConfigManager.getJavaExecutable(this.server.rawServer.id), args, {
+                    cwd: this.gameDir,
+                    detached: true,
+                    windowsHide: true,
+                    stdio: ['ignore', logFile, logFile]
+                })
+            } finally {
+                fs.closeSync(logFile)
+            }
+            child.nativePath = tempNativePath
+        } else {
+            child = child_process.spawn(ConfigManager.getJavaExecutable(this.server.rawServer.id), args, {
+                cwd: this.gameDir,
+                detached: true
+            })
+            child.stdout.setEncoding('utf8')
+            child.stderr.setEncoding('utf8')
+            child.stdout.on('data', data => console.log('[Minecraft]', data.trim()))
+            child.stderr.on('data', data => console.error('[Minecraft]', data.trim()))
         }
-
-        child.stdout.setEncoding('utf8')
-        child.stderr.setEncoding('utf8')
-
-        child.stdout.on('data', (data) => {
-            data.trim().split('\n').forEach(x => console.log(`\x1b[32m[Minecraft]\x1b[0m ${x}`))
-            
-        })
-        child.stderr.on('data', (data) => {
-            data.trim().split('\n').forEach(x => console.log(`\x1b[31m[Minecraft]\x1b[0m ${x}`))
-        })
+        child.unref()
         child.on('close', (code, signal) => {
             logger.info('Exited with code', code)
             fs.remove(tempNativePath, (err) => {
@@ -322,7 +338,7 @@ class ProcessBuilder {
     }
 
     _processAutoConnectArg(args){
-        if(ConfigManager.getAutoConnect() && this.server.rawServer.autoconnect){
+        if(this.allowServerConnect && this.server.hostname){
             if(mcVersionAtLeast('1.20', this.server.rawServer.minecraftVersion)){
                 args.push('--quickPlayMultiplayer')
                 args.push(`${this.server.hostname}:${this.server.port}`)
@@ -400,12 +416,12 @@ class ProcessBuilder {
         const argDiscovery = /\${*(.*)}/
 
         // JVM Arguments First
-        let args = this.vanillaManifest.arguments.jvm
+        let args = [...this.vanillaManifest.arguments.jvm]
 
         // Debug securejarhandler
         // args.push('-Dbsl.debug=true')
 
-        if(this.modManifest.arguments.jvm != null) {
+        if(this.modManifest?.arguments?.jvm != null) {
             for(const argStr of this.modManifest.arguments.jvm) {
                 args.push(argStr
                     .replaceAll('${library_directory}', this.libPath)
@@ -426,8 +442,17 @@ class ProcessBuilder {
         args.push('-Xms' + ConfigManager.getMinRAM(this.server.rawServer.id))
         args = args.concat(ConfigManager.getJVMOptions(this.server.rawServer.id))
 
+        if(this.useFabricProfile && this.allowServerConnect && this.server.hostname &&
+            this.vanillaManifest.id === '26.3'){
+            const libraryDir = process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, 'libraries'))
+                ? path.join(process.resourcesPath, 'libraries')
+                : path.join(__dirname, '..', '..', '..', 'libraries')
+            args.push('-Dfabric.addMods=' + path.join(libraryDir, 'msrgirin-disconnect-exit.jar'))
+            args.push(`-Dmsrgirin.disconnectServer=${this.server.hostname}:${this.server.port}`)
+        }
+
         // Main Java Class
-        args.push(this.modManifest.mainClass)
+        args.push(this.modManifest?.mainClass ?? this.vanillaManifest.mainClass)
 
         // Vanilla Arguments
         args = args.concat(this.vanillaManifest.arguments.game)
@@ -500,16 +525,19 @@ class ProcessBuilder {
                             val = this.vanillaManifest.assets
                             break
                         case 'auth_uuid':
-                            if (this.authUser.type === 'offline'){
-                                val = 'N/A'
-                            }else {
-                                val = this.authUser.uuid.trim()
-                            }
+                            val = this.authUser.uuid.trim().replace(/-/g, '')
+                            break
                         case 'auth_access_token':
                             val = this.authUser.accessToken
                             break
+                        case 'auth_xuid':
+                            val = this.authXuid || '0'
+                            break
+                        case 'clientid':
+                            val = AZURE_CLIENT_ID
+                            break
                         case 'user_type':
-                            val = this.authUser.type === 'microsoft' ? 'msa' : 'mojang'
+                            val = this.authUser.type === 'microsoft' ? 'msa' : 'legacy'
                             break
                         case 'version_type':
                             val = this.vanillaManifest.type
@@ -545,7 +573,7 @@ class ProcessBuilder {
         
 
         // Forge Specific Arguments
-        args = args.concat(this.modManifest.arguments.game)
+        args = args.concat(this.modManifest?.arguments?.game ?? [])
 
         // Filter null values
         args = args.filter(arg => {
@@ -674,7 +702,7 @@ class ProcessBuilder {
     classpathArg(mods, tempNativePath){
         let cpArgs = []
 
-        if(!mcVersionAtLeast('1.17', this.server.rawServer.minecraftVersion) || this.usingFabricLoader) {
+        if(!this.modManifest || !mcVersionAtLeast('1.17', this.server.rawServer.minecraftVersion) || this.usingFabricLoader) {
             // Add the version.jar to the classpath.
             // Must not be added to the classpath for Forge 1.17+.
             const version = this.vanillaManifest.id
@@ -695,7 +723,8 @@ class ProcessBuilder {
         // Merge libraries, server libs with the same
         // maven identifier will override the mojang ones.
         // Ex. 1.7.10 forge overrides mojang's guava with newer version.
-        const finalLibs = {...mojangLibs, ...servLibs}
+        const extraLibraries = this.useFabricProfile ? Object.fromEntries(fabricLibraries(this.libPath).map(lib => [lib.id, lib.path])) : {}
+        const finalLibs = {...mojangLibs, ...servLibs, ...extraLibraries}
         cpArgs = cpArgs.concat(Object.values(finalLibs))
 
         this._processClassPathList(cpArgs)
@@ -717,7 +746,15 @@ class ProcessBuilder {
         const libs = {}
 
         const libArr = this.vanillaManifest.libraries
+        const usesNativeClasspath = this.vanillaManifest.arguments?.jvm?.some(arg =>
+            typeof arg === 'string' && arg.startsWith('-Dorg.lwjgl.system.SharedLibraryExtractPath=')
+        )
         fs.ensureDirSync(tempNativePath)
+        if(usesNativeClasspath){
+            for(const directory of ['java', 'jna', 'lwjgl', 'netty']){
+                fs.ensureDirSync(path.join(tempNativePath, directory))
+            }
+        }
         for(let i=0; i<libArr.length; i++){
             const lib = libArr[i]
             if(isLibraryCompatible(lib.rules, lib.natives)){
@@ -761,11 +798,14 @@ class ProcessBuilder {
                 // 1.19+ logic
                 else if(lib.name.includes('natives-')) {
 
-                    const regexTest = nativesRegex.exec(lib.name)
-                    // const os = regexTest[1]
-                    const arch = regexTest[2] ?? 'x64'
+                    const arch = nativesRegex.exec(lib.name)?.[2] ?? 'x64'
 
-                    if(arch != process.arch) {
+                    if(arch !== process.arch){
+                        continue
+                    }
+
+                    if(usesNativeClasspath){
+                        libs[lib.name] = path.join(this.libPath, lib.downloads.artifact.path)
                         continue
                     }
 
@@ -796,15 +836,11 @@ class ProcessBuilder {
                             }
                         })
 
-                        const extractName = fileName.includes('/') ? fileName.substring(fileName.lastIndexOf('/')) : fileName
+                        const extractName = path.posix.basename(fileName)
 
                         // Extract the file.
                         if(!shouldExclude){
-                            fs.writeFile(path.join(tempNativePath, extractName), zipEntries[i].getData(), (err) => {
-                                if(err){
-                                    logger.error('Error while extracting native library:', err)
-                                }
-                            })
+                            fs.writeFileSync(path.join(tempNativePath, extractName), zipEntries[i].getData())
                         }
 
                     }

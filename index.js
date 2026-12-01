@@ -2,7 +2,7 @@ const remoteMain = require('@electron/remote/main')
 remoteMain.initialize()
 
 // Requirements
-const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, Notification, shell } = require('electron')
 const autoUpdater                       = require('electron-updater').autoUpdater
 const ejse                              = require('ejs-electron')
 const fs                                = require('fs')
@@ -12,9 +12,18 @@ const semver                            = require('semver')
 const { pathToFileURL }                 = require('url')
 const { AZURE_CLIENT_ID, MSFT_OPCODE, MSFT_REPLY_TYPE, MSFT_ERROR, SHELL_OPCODE } = require('./app/assets/js/ipcconstants')
 const LangLoader                        = require('./app/assets/js/langloader')
+const { watchWindowsGameWindow, scheduleWindowsLauncherReturn } = require('./app/assets/js/windows-game-window')
 
 // Setup Lang
 LangLoader.setupLanguage()
+
+if(process.platform === 'win32'){
+    // Match the AppUserModelID on the installer-created shortcut.
+    app.setAppUserModelId('msrgirinlauncher')
+    if(app.isPackaged && !app.requestSingleInstanceLock()){
+        app.exit(0)
+    }
+}
 
 // Setup auto updater.
 function initAutoUpdater(event, data) {
@@ -83,10 +92,6 @@ ipcMain.on('autoUpdateAction', (event, arg, data) => {
             console.log('Unknown argument', arg)
             break
     }
-})
-// Redirect distribution index event from preloader to renderer.
-ipcMain.on('distributionIndexDone', (event, res) => {
-    event.sender.send('distributionIndexDone', res)
 })
 
 // Handle trash item.
@@ -223,6 +228,93 @@ ipcMain.on(MSFT_OPCODE.OPEN_LOGOUT, (ipcEvent, uuid, isLastAccount) => {
 // Keep a global reference of the window object, if you don't, the window will
 // be closed automatically when the JavaScript object is garbage collected.
 let win
+let serverOnlineToast
+let minecraftWindowObserver
+
+app.on('second-instance', (_event, commandLine) => {
+    if(commandLine.includes('--reopen-after-game') || !win || win.isDestroyed()){
+        return
+    }
+    if(win.isMinimized()){
+        win.restore()
+    }
+    win.focus()
+})
+
+ipcMain.on('watchMinecraftWindow', (event, pid, nativePath, reopenAfterGame) => {
+    if(process.platform !== 'win32' || event.sender !== win?.webContents || !Number.isSafeInteger(pid) || pid <= 0){
+        return
+    }
+    const reopen = app.isPackaged && reopenAfterGame === true
+    const logPath = path.join(app.getPath('userData'), 'game-return.log')
+    let watcher
+    try {
+        watcher = watchWindowsGameWindow(pid, nativePath, logPath)
+    } catch(err) {
+        console.warn('Unable to start Minecraft window observer.', err)
+        return
+    }
+    const observation = minecraftWindowObserver = { pid, reopen, logPath, ready: false, quitting: false }
+    let output = ''
+    watcher.stdout.setEncoding('utf8')
+    watcher.stdout.on('data', data => {
+        output += data
+        if(!observation.ready && output.includes('GAME_WINDOW_READY') && minecraftWindowObserver === observation && !event.sender.isDestroyed()){
+            observation.ready = true
+            event.sender.send('minecraftWindowReady', pid)
+        }
+    })
+    watcher.stderr.on('data', data => console.warn('Minecraft window observer:', data.toString()))
+    watcher.once('error', err => console.warn('Unable to start Minecraft window observer.', err))
+    watcher.once('close', () => {
+        if(minecraftWindowObserver === observation){
+            minecraftWindowObserver = null
+        }
+    })
+})
+
+ipcMain.on('quitForMinecraft', (event, pid) => {
+    const observation = minecraftWindowObserver
+    if(event.sender !== win?.webContents || observation?.pid !== pid || !observation.ready || observation.quitting){
+        return
+    }
+    observation.quitting = true
+    const quit = () => {
+        autoUpdater.autoInstallOnAppQuit = false
+        app.quit()
+    }
+    if(!observation.reopen){
+        quit()
+        return
+    }
+    try {
+        const helper = scheduleWindowsLauncherReturn(pid, app.getPath('exe'), observation.logPath)
+        helper.once('spawn', quit)
+        helper.once('error', err => {
+            console.warn('Unable to schedule the launcher return.', err)
+            quit()
+        })
+    } catch(err) {
+        console.warn('Unable to schedule the launcher return.', err)
+        quit()
+    }
+})
+
+ipcMain.on('serverOnlineNotification', (event, serverName) => {
+    if(process.platform !== 'win32' || event.sender !== win?.webContents || !Notification.isSupported()){
+        return
+    }
+    if(typeof serverName !== 'string' || !serverName.trim()){
+        return
+    }
+    serverOnlineToast?.close()
+    serverOnlineToast = new Notification({
+        title: LangLoader.queryJS('landing.serverStatus.onlineNotificationTitle'),
+        body: LangLoader.queryJS('landing.serverStatus.onlineNotificationBody', { server: serverName.trim().slice(0, 80) }),
+        icon: getPlatformIcon('SealCircle')
+    })
+    serverOnlineToast.show()
+})
 
 function createWindow() {
 

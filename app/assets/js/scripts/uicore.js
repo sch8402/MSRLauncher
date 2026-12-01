@@ -38,14 +38,40 @@ webFrame.setVisualZoomLevelLimits(1, 1)
 
 // Initialize auto updates in production environments.
 let updateCheckListener
+let updateCheckTimeout
+let launcherUpdateReady = false
+function showLauncherInstallButton(){
+    settingsUpdateButtonStatus(Lang.queryJS('uicore.autoUpdate.installNowButton'), false, () => {
+        settingsUpdateButtonStatus(Lang.queryJS('uicore.autoUpdate.installingButton'), true)
+        ipcRenderer.send('autoUpdateAction', 'installUpdateNow')
+    })
+}
+
+function clearUpdateCheckTimeout(){
+    clearTimeout(updateCheckTimeout)
+    updateCheckTimeout = null
+}
 if(!isDev){
     ipcRenderer.on('autoUpdateNotification', (event, arg, info) => {
         switch(arg){
             case 'checking-for-update':
+                if(launcherUpdateReady){
+                    break
+                }
                 loggerAutoUpdater.info('Checking for update..')
                 settingsUpdateButtonStatus(Lang.queryJS('uicore.autoUpdate.checkingForUpdateButton'), true)
+                settingsUpdateTitle.innerHTML = Lang.queryJS('settings.updates.checkingTitle')
+                clearUpdateCheckTimeout()
+                updateCheckTimeout = setTimeout(() => {
+                    loggerAutoUpdater.warn('Update check timed out.')
+                    showSettingsUpdateCheckFailure()
+                }, 30000)
                 break
             case 'update-available':
+                if(launcherUpdateReady){
+                    break
+                }
+                clearUpdateCheckTimeout()
                 loggerAutoUpdater.info('New update available', info.version)
                 
                 if(process.platform === 'darwin'){
@@ -56,25 +82,36 @@ if(!isDev){
                 populateSettingsUpdateInformation(info)
                 break
             case 'update-downloaded':
+                clearUpdateCheckTimeout()
+                launcherUpdateReady = true
                 loggerAutoUpdater.info('Update ' + info.version + ' ready to be installed.')
-                settingsUpdateButtonStatus(Lang.queryJS('uicore.autoUpdate.installNowButton'), false, () => {
-                    if(!isDev){
-                        ipcRenderer.send('autoUpdateAction', 'installUpdateNow')
-                    }
-                })
+                showLauncherInstallButton()
                 showUpdateUI(info)
                 break
             case 'update-not-available':
+                clearUpdateCheckTimeout()
+                if(launcherUpdateReady){
+                    break
+                }
                 loggerAutoUpdater.info('No new update found.')
-                settingsUpdateButtonStatus(Lang.queryJS('uicore.autoUpdate.checkForUpdatesButton'))
+                populateSettingsUpdateInformation(null, true)
                 break
             case 'ready':
                 updateCheckListener = setInterval(() => {
-                    ipcRenderer.send('autoUpdateAction', 'checkForUpdate')
+                    if(!launcherUpdateReady){
+                        ipcRenderer.send('autoUpdateAction', 'checkForUpdate')
+                    }
                 }, 1800000)
                 ipcRenderer.send('autoUpdateAction', 'checkForUpdate')
                 break
             case 'realerror':
+                clearUpdateCheckTimeout()
+                if(launcherUpdateReady){
+                    settingsUpdateTitle.textContent = Lang.queryJS('uicore.autoUpdate.installFailedTitle')
+                    showLauncherInstallButton()
+                } else {
+                    showSettingsUpdateCheckFailure()
+                }
                 if(info != null && info.code != null){
                     if(info.code === 'ERR_UPDATER_INVALID_RELEASE_FEED'){
                         loggerAutoUpdater.info('No suitable releases found.')
@@ -174,21 +211,6 @@ document.addEventListener('readystatechange', function () {
             })
         })
 
-    } else if(document.readyState === 'complete'){
-
-        //266.01
-        //170.8
-        //53.21
-        // Bind progress bar length to length of bot wrapper
-        //const targetWidth = document.getElementById("launch_content").getBoundingClientRect().width
-        //const targetWidth2 = document.getElementById("server_selection").getBoundingClientRect().width
-        //const targetWidth3 = document.getElementById("launch_button").getBoundingClientRect().width
-
-        document.getElementById('launch_details').style.maxWidth = 266.01
-        document.getElementById('launch_progress').style.width = 170.8
-        document.getElementById('launch_details_right').style.maxWidth = 170.8
-        document.getElementById('launch_progress_label').style.width = 53.21
-        
     }
 
 }, false)

@@ -13,8 +13,10 @@ const ConfigManager          = require('./configmanager')
 const { LoggerUtil }         = require('helios-core')
 const { RestResponseStatus } = require('helios-core/common')
 const { MicrosoftAuth, MicrosoftErrorCode } = require('helios-core/microsoft')
+const { MojangRestAPI, MojangErrorCode } = require('helios-core/mojang')
 const { AZURE_CLIENT_ID }    = require('./ipcconstants')
 const { validateSelectedOfflineAccount } = require('./offline/authmanager-offline')
+const got = require('got')
 const Lang = require('./langloader')
 
 const log = LoggerUtil.getLogger('AuthManager')
@@ -306,6 +308,40 @@ exports.removeMicrosoftAccount = async function(uuid){
     } catch (err){
         log.error('Error while removing account', err)
         return Promise.reject(err)
+    }
+}
+
+exports.getSelectedXboxXuid = async function(){
+    const current = ConfigManager.getSelectedAccount()
+    if(current == null || current.type !== 'microsoft'){
+        return null
+    }
+
+    try {
+        const xblResponse = await MicrosoftAuth.getXBLToken(current.microsoft.access_token)
+        if(xblResponse.responseStatus !== RestResponseStatus.SUCCESS || xblResponse.data == null){
+            return null
+        }
+
+        const xstsResponse = await got.post('https://xsts.auth.xboxlive.com/xsts/authorize', {
+            json: {
+                Properties: {
+                    SandboxId: 'RETAIL',
+                    UserTokens: [xblResponse.data.Token]
+                },
+                RelyingParty: 'https://xboxlive.com',
+                TokenType: 'JWT'
+            },
+            headers: {
+                'x-xbl-contract-version': '1'
+            },
+            responseType: 'json'
+        })
+        const xuid = xstsResponse.body?.DisplayClaims?.xui?.[0]?.xid
+        return typeof xuid === 'string' && /^\d+$/.test(xuid) ? xuid : null
+    } catch(err) {
+        log.warn('Unable to retrieve Xbox XUID for the current launch.', err)
+        return null
     }
 }
 
