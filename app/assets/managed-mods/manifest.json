@@ -1,0 +1,20 @@
+[
+    {
+        "modId":  "msr_hud",
+        "sha256":  "58B85A933FF76D4B22BD1DA45E9D2756E85C5B5C44F06EB756A54ABE4FBCAF97",
+        "filename":  "msr-hud-0.1.0-dev.2-gui04-hf4.jar",
+        "bytes":  142834
+    },
+    {
+        "modId":  "ps4wallet_client",
+        "sha256":  "4393C006BC9E3BF1F780D31B4E2C968810EC9E99430C87761D73E48D7D03B844",
+        "filename":  "ps4wallet-client-0.1.0-alpha4-guild2-preview7-gui06-rc2.jar",
+        "bytes":  88260
+    },
+    {
+        "modId":  "fabric-api",
+        "sha256":  "E8ACACC7836F39237C83C2A664B039647EE36F93822797ACC40CDA44666002EA",
+        "filename":  "fabric-api-0.166.2+26.3.jar",
+        "bytes":  1797523
+    }
+]

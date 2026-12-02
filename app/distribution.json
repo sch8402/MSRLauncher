@@ -1,0 +1,23 @@
+{
+  "version": "1.0.0",
+  "rss": "",
+  "announcement": "서버 오픈 일정은 준비되는 대로 안내하겠습니다.",
+  "servers": [
+    {
+      "id": "msrgirin-vanilla-26.3",
+      "name": "만수르 서버",
+      "description": "Minecraft Java 26.3",
+      "icon": "assets/images/SealCircle.png",
+      "version": "1.0.0",
+      "address": "",
+      "minecraftVersion": "26.3",
+      "javaOptions": {
+        "suggestedMajor": 25,
+        "supported": "25.x"
+      },
+      "mainServer": true,
+      "autoconnect": false,
+      "modules": []
+    }
+  ]
+}

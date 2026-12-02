@@ -5,11 +5,10 @@ const path = require('path')
 
 const logger = LoggerUtil.getLogger('ConfigManager')
 
-const sysRoot = process.env.APPDATA || (process.platform == 'darwin' ? process.env.HOME + '/Library/Application Support' : process.env.HOME)
-
-const dataPath = path.join(sysRoot, '.helioslauncher')
-
 const launcherDir = require('@electron/remote').app.getPath('userData')
+const dataPath = process.platform === 'win32' && process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, 'Msrgirin Launcher', 'GameData')
+    : path.join(launcherDir, 'GameData')
 
 /**
  * Retrieve the absolute path of the launcher directory.
@@ -39,9 +38,16 @@ exports.setDataDirectory = function(dataDirectory){
     config.settings.launcher.dataDirectory = dataDirectory
 }
 
+exports.getDistributionURL = function(){
+    return config.settings.launcher.distributionURL
+}
+
+exports.setDistributionURL = function(url){
+    config.settings.launcher.distributionURL = url
+}
+
 const configPath = path.join(exports.getLauncherDirectory(), 'config.json')
-const configPathLEGACY = path.join(dataPath, 'config.json')
-const firstLaunch = !fs.existsSync(configPath) && !fs.existsSync(configPathLEGACY)
+const firstLaunch = !fs.existsSync(configPath)
 
 exports.getAbsoluteMinRAM = function(ram){
     if(ram?.minimum != null) {
@@ -81,11 +87,14 @@ const DEFAULT_CONFIG = {
             resWidth: 1280,
             resHeight: 720,
             fullscreen: false,
-            autoConnect: true,
-            launchDetached: true
+            autoConnect: true
         },
         launcher: {
             allowPrerelease: false,
+            serverOnlineNotification: true,
+            reopenAfterGame: true,
+            playRecordLinks: {},
+            distributionURL: '',
             dataDirectory: dataPath
         }
     },
@@ -103,6 +112,28 @@ const DEFAULT_CONFIG = {
 }
 
 let config = null
+
+function replaceOldWindowsDataDefault(){
+    const current = config.settings.launcher.dataDirectory
+    if(process.platform !== 'win32' || !process.env.APPDATA || typeof current !== 'string'){
+        return
+    }
+
+    const legacy = path.join(process.env.APPDATA, '.helioslauncher')
+    if(path.relative(legacy, current) !== ''){
+        return
+    }
+
+    config.settings.launcher.dataDirectory = dataPath
+    for(const java of Object.values(config.javaConfig ?? {})){
+        if(typeof java?.executable === 'string' && path.isAbsolute(java.executable)){
+            const relative = path.relative(legacy, java.executable)
+            if(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)){
+                java.executable = null
+            }
+        }
+    }
+}
 
 // Persistance Utility Functions
 
@@ -125,13 +156,9 @@ exports.load = function(){
     if(!fs.existsSync(configPath)){
         // Create all parent directories.
         fs.ensureDirSync(path.join(configPath, '..'))
-        if(fs.existsSync(configPathLEGACY)){
-            fs.moveSync(configPathLEGACY, configPath)
-        } else {
-            doLoad = false
-            config = DEFAULT_CONFIG
-            exports.save()
-        }
+        doLoad = false
+        config = DEFAULT_CONFIG
+        exports.save()
     }
     if(doLoad){
         let doValidate = false
@@ -148,6 +175,7 @@ exports.load = function(){
         }
         if(doValidate){
             config = validateKeySet(DEFAULT_CONFIG, config)
+            replaceOldWindowsDataDefault()
             exports.save()
         }
     }
@@ -752,25 +780,6 @@ exports.setAutoConnect = function(autoConnect){
     config.settings.game.autoConnect = autoConnect
 }
 
-/**
- * Check if the game should launch as a detached process.
- * 
- * @param {boolean} def Optional. If true, the default value will be returned.
- * @returns {boolean} Whether or not the game will launch as a detached process.
- */
-exports.getLaunchDetached = function(def = false){
-    return !def ? config.settings.game.launchDetached : DEFAULT_CONFIG.settings.game.launchDetached
-}
-
-/**
- * Change the status of whether or not the game should launch as a detached process.
- * 
- * @param {boolean} launchDetached Whether or not the game should launch as a detached process.
- */
-exports.setLaunchDetached = function(launchDetached){
-    config.settings.game.launchDetached = launchDetached
-}
-
 // Launcher Settings
 
 /**
@@ -786,8 +795,42 @@ exports.getAllowPrerelease = function(def = false){
 /**
  * Change the status of Whether or not the launcher should download prerelease versions.
  * 
- * @param {boolean} launchDetached Whether or not the launcher should download prerelease versions.
+ * @param {boolean} allowPrerelease Whether or not the launcher should download prerelease versions.
  */
 exports.setAllowPrerelease = function(allowPrerelease){
     config.settings.launcher.allowPrerelease = allowPrerelease
+}
+
+exports.getServerOnlineNotification = function(def = false){
+    return (def ? DEFAULT_CONFIG : config).settings.launcher.serverOnlineNotification
+}
+
+exports.setServerOnlineNotification = function(enabled){
+    config.settings.launcher.serverOnlineNotification = enabled
+}
+
+exports.getReopenAfterGame = function(def = false){
+    return (def ? DEFAULT_CONFIG : config).settings.launcher.reopenAfterGame
+}
+
+exports.setReopenAfterGame = function(enabled){
+    config.settings.launcher.reopenAfterGame = enabled
+}
+
+exports.getPlayRecordLink = function(key){
+    const links = config.settings.launcher.playRecordLinks
+    return typeof links?.[key] === 'string' ? links[key] : null
+}
+
+exports.setPlayRecordLink = function(key, encryptedToken){
+    const launcher = config.settings.launcher
+    if(!launcher.playRecordLinks || typeof launcher.playRecordLinks !== 'object'){
+        launcher.playRecordLinks = {}
+    }
+    if(encryptedToken == null){
+        delete launcher.playRecordLinks[key]
+    } else {
+        launcher.playRecordLinks[key] = encryptedToken
+    }
+    exports.save()
 }

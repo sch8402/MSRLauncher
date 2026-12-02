@@ -11,9 +11,6 @@ const AuthManagerOffline = require('./assets/js/offline/authmanager-offline')
 const ConfigManager = require('./assets/js/configmanager')
 const { DistroAPI } = require('./assets/js/distromanager')
 
-let rscShouldLoad = false
-let fatalStartupError = false
-
 // Mapping of each view to their container IDs.
 const VIEWS = {
     landing: '#landingContainer',
@@ -69,6 +66,7 @@ async function showMainUI(data){
     await prepareSettings(true)
     updateSelectedServer(data.getServerById(ConfigManager.getSelectedServer()))
     refreshServerStatus()
+    updateLauncherNotice(data)
     setTimeout(() => {
         document.getElementById('frameBar').style.backgroundColor = 'rgba(0, 0, 0, 0.5)'
         document.body.style.backgroundImage = `url('assets/images/backgrounds/${document.body.getAttribute('bkid')}.jpg')`
@@ -112,21 +110,12 @@ async function showMainUI(data){
 }
 
 function showFatalStartupError(){
-    setTimeout(() => {
-        $('#loadingContainer').fadeOut(250, () => {
-            document.getElementById('overlayContainer').style.background = 'none'
-            setOverlayContent(
-                Lang.queryJS('uibinder.startup.fatalErrorTitle'),
-                Lang.queryJS('uibinder.startup.fatalErrorMessage'),
-                Lang.queryJS('uibinder.startup.closeButton')
-            )
-            setOverlayHandler(() => {
-                const window = remote.getCurrentWindow()
-                window.close()
-            })
-            toggleOverlay(true)
-        })
-    }, 750)
+    $('#loadingContainer').hide()
+    document.getElementById('overlayContainer').style.background = 'none'
+    setOverlayContent('런처 시작 실패', '배포 설정을 불러오지 못했거나 화면 초기화에 실패했습니다.', '다시 시도', '닫기')
+    setOverlayHandler(() => window.location.reload())
+    setDismissHandler(() => remote.getCurrentWindow().close())
+    toggleOverlay(true, true)
 }
 
 /**
@@ -135,8 +124,9 @@ function showFatalStartupError(){
  * @param {Object} data The distro index object.
  */
 function onDistroRefresh(data){
-    updateSelectedServer(data.getServerById(ConfigManager.getSelectedServer()))
+    updateSelectedServer(data.getServerById(ConfigManager.getSelectedServer()) ?? data.getMainServer())
     refreshServerStatus()
+    updateLauncherNotice(data)
     initNews()
     syncModConfigurations(data)
     ensureJavaSettings(data)
@@ -420,43 +410,20 @@ function setSelectedAccount(uuid){
     validateSelectedAccount()
 }
 
-// Synchronous Listener
-document.addEventListener('readystatechange', async () => {
-
-    if (document.readyState === 'interactive' || document.readyState === 'complete'){
-        if(rscShouldLoad){
-            rscShouldLoad = false
-            if(!fatalStartupError){
-                const data = await DistroAPI.getDistribution()
-                await showMainUI(data)
-            } else {
-                showFatalStartupError()
-            }
-        } 
-    }
-
-}, false)
-
-// Actions that must be performed after the distribution index is downloaded.
-ipcRenderer.on('distributionIndexDone', async (event, res) => {
-    if(res) {
+document.addEventListener('DOMContentLoaded', async () => {
+    try {
         const data = await DistroAPI.getDistribution()
+        const server = data.getServerById(ConfigManager.getSelectedServer()) ?? data.getMainServer()
+        ConfigManager.setSelectedServer(server.rawServer.id)
+        ConfigManager.save()
         syncModConfigurations(data)
         ensureJavaSettings(data)
-        if(document.readyState === 'interactive' || document.readyState === 'complete'){
-            await showMainUI(data)
-        } else {
-            rscShouldLoad = true
-        }
-    } else {
-        fatalStartupError = true
-        if(document.readyState === 'interactive' || document.readyState === 'complete'){
-            showFatalStartupError()
-        } else {
-            rscShouldLoad = true
-        }
+        await showMainUI(data)
+    } catch(err) {
+        console.error('Launcher startup failed.', err)
+        showFatalStartupError()
     }
-})
+}, { once: true })
 
 // Util for development
 async function devModeToggle() {

@@ -2,6 +2,7 @@
     <div id="settingsContainerLeft">
         <div id="settingsNavContainer">
             <div id="settingsNavHeader">
+                <img class="guild-settings-seal" src="assets/images/SealCircle.png" alt="">
                 <span id="settingsNavHeaderText"><%- lang('settings.navHeaderText') %></span>
             </div>
             <div id="settingsNavItemsContainer">
@@ -111,34 +112,11 @@
                     </label>
                 </div>
             </div>
-            <div class="settingsFieldContainer">
-                <div class="settingsFieldLeft">
-                    <span class="settingsFieldTitle"><%- lang('settings.autoConnectTitle') %></span>
-                </div>
-                <div class="settingsFieldRight">
-                    <label class="toggleSwitch">
-                        <input type="checkbox" cValue="AutoConnect">
-                        <span class="toggleSwitchSlider"></span>
-                    </label>
-                </div>
-            </div>
-            <div class="settingsFieldContainer">
-                <div class="settingsFieldLeft">
-                    <span class="settingsFieldTitle"><%- lang('settings.launchDetachedTitle') %></span>
-                    <span class="settingsFieldDesc"><%- lang('settings.launchDetachedDesc') %></span>
-                </div>
-                <div class="settingsFieldRight">
-                    <label class="toggleSwitch">
-                        <input type="checkbox" cValue="LaunchDetached">
-                        <span class="toggleSwitchSlider"></span>
-                    </label>
-                </div>
-            </div>
         </div>
         <div id="settingsTabMods" class="settingsTab" style="display: none;">
             <div class="settingsTabHeader">
                 <span class="settingsTabHeaderText"><%- lang('settings.tabModsHeaderText') %></span>
-                <span class="settingsTabHeaderDesc"><%- lang('settings.tabModsHeaderDesc') %></span>
+                <span class="settingsTabHeaderDesc">이 폴더의 모드는 Fabric 프로필에서 사용됩니다.</span>
             </div>
             <div class="settingsSelServContainer">
                 <div class="settingsSelServContent">
@@ -151,12 +129,6 @@
                 </div>
             </div>
             <div id="settingsModsContainer">
-                <div id="settingsReqModsContainer">
-                    <div class="settingsModsHeader"><%- lang('settings.requiredMods') %></div>
-                    <div id="settingsReqModsContent">
-
-                    </div>
-                </div>
                 <div id="settingsOptModsContainer">
                     <div class="settingsModsHeader"><%- lang('settings.optionalMods') %></div>
                     <div id="settingsOptModsContent">
@@ -304,6 +276,32 @@
                     </label>
                 </div>
             </div>
+            <% if (process.platform === 'win32') { %>
+            <div class="settingsFieldContainer">
+                <div class="settingsFieldLeft">
+                    <span class="settingsFieldTitle" id="serverOnlineNotificationTitle"><%- lang('settings.serverOnlineNotificationTitle') %></span>
+                    <span class="settingsFieldDesc"><%- lang('settings.serverOnlineNotificationDesc') %></span>
+                </div>
+                <div class="settingsFieldRight">
+                    <label class="toggleSwitch">
+                        <input type="checkbox" cValue="ServerOnlineNotification" aria-labelledby="serverOnlineNotificationTitle">
+                        <span class="toggleSwitchSlider"></span>
+                    </label>
+                </div>
+            </div>
+            <div class="settingsFieldContainer">
+                <div class="settingsFieldLeft">
+                    <span class="settingsFieldTitle" id="reopenAfterGameTitle"><%- lang('settings.reopenAfterGameTitle') %></span>
+                    <span class="settingsFieldDesc"><%- lang('settings.reopenAfterGameDesc') %></span>
+                </div>
+                <div class="settingsFieldRight">
+                    <label class="toggleSwitch">
+                        <input type="checkbox" cValue="ReopenAfterGame" aria-labelledby="reopenAfterGameTitle">
+                        <span class="toggleSwitchSlider"></span>
+                    </label>
+                </div>
+            </div>
+            <% } %>
             <div class="settingsFileSelContainer">
                 <div class="settingsFileSelContent">
                     <div class="settingsFieldTitle" id="settingsDataDirTitle"><%- lang('settings.dataDirectoryTitle') %></div>
@@ -322,6 +320,37 @@
                     </div>
                 </div>
                 <div class="settingsFileSelDesc"><%- lang('settings.dataDirectoryDesc') %></div>
+            </div>
+            <div class="settingsFileSelContainer settingsMaintenance">
+                <label class="settingsFieldTitle settingsFileSelTitle" for="settingsDistributionURL">배포 설정 주소</label>
+                <div class="settingsFileSelActions settingsMaintenanceRow">
+                    <input class="settingsFileSelVal settingsMaintenanceInput" id="settingsDistributionURL" type="url" maxlength="2048" spellcheck="false" aria-describedby="settingsDistributionHelp settingsDistributionStatus">
+                    <button type="button" class="settingsFileSelButton settingsMaintenanceSecondary" id="settingsDistributionCheck">연결 확인</button>
+                    <button type="button" class="settingsFileSelButton" id="settingsDistributionApply">적용</button>
+                </div>
+                <p class="settingsFileSelDesc" id="settingsDistributionHelp">주소를 비워 두고 적용하면 기본 주소로 돌아갑니다.</p>
+                <p class="settingsFileSelDesc settingsMaintenanceStatus" id="settingsDistributionStatus" role="status"></p>
+            </div>
+            <div class="settingsFileSelContainer settingsMaintenance">
+                <label class="settingsFieldTitle settingsFileSelTitle" for="settingsRepairProfile">프로필 파일 복구</label>
+                <div class="settingsFileSelActions settingsMaintenanceRow settingsMaintenanceRowCompact">
+                    <select class="settingsFileSelVal settingsMaintenanceInput" id="settingsRepairProfile" aria-describedby="settingsRepairHelp settingsRepairStatus">
+                        <option value="vanilla">바닐라</option>
+                        <option value="fabric">Fabric</option>
+                    </select>
+                    <button type="button" class="settingsFileSelButton" id="settingsRepairRun">검사 및 복구</button>
+                </div>
+                <p class="settingsFileSelDesc" id="settingsRepairHelp">누락되거나 손상된 게임 파일만 다시 받습니다.</p>
+                <p class="settingsFileSelDesc settingsMaintenanceStatus" id="settingsRepairStatus" role="status"></p>
+            </div>
+            <div class="settingsFileSelContainer settingsMaintenance">
+                <div class="settingsFileSelActions settingsMaintenanceHeadline">
+                    <label class="settingsFieldTitle" for="settingsLaunchRecord">실행 기록</label>
+                    <button type="button" class="settingsFileSelButton settingsMaintenanceStandalone" id="settingsLaunchRecordCopy">기록 복사</button>
+                </div>
+                <textarea id="settingsLaunchRecord" rows="4" readonly spellcheck="false"></textarea>
+                <p class="settingsFileSelDesc" id="settingsLaunchRecordHelp">최근 실행 단계와 오류를 확인할 수 있습니다.</p>
+                <p class="settingsFileSelDesc settingsMaintenanceStatus" id="settingsLaunchRecordStatus" role="status"></p>
             </div>
         </div>
         <div id="settingsTabAbout" class="settingsTab" style="display: none;">

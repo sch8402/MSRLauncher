@@ -3,6 +3,8 @@
  */
 // Requirements
 const { URL }                 = require('url')
+const { mkdir: makeScreenshotDirectory } = require('node:fs/promises')
+const landingSemver           = require('semver')
 const {
     MojangRestAPI,
     getServerStatus
@@ -13,8 +15,6 @@ const {
     validateLocalFile
 }                             = require('helios-core/common')
 const {
-    FullRepair,
-    DistributionIndexProcessor,
     MojangIndexProcessor,
     downloadFile
 }                             = require('helios-core/dl')
@@ -29,7 +29,11 @@ const {
 
 // Internal Requirements
 const DiscordWrapper          = require('./assets/js/discordwrapper')
+const LauncherAuthManager     = require('./assets/js/authmanager')
 const ProcessBuilder          = require('./assets/js/processbuilder')
+const { gameDirectory, prepareFabric } = require('./assets/js/launchprofiles')
+const { repairAssets }        = require('./assets/js/repair-assets')
+const { createGuildPlayerRecord } = require('./assets/js/guild-player-record')
 
 // Launch Elements
 const launch_content          = document.getElementById('launch_content')
@@ -39,8 +43,24 @@ const launch_progress_label   = document.getElementById('launch_progress_label')
 const launch_details_text     = document.getElementById('launch_details_text')
 const server_selection_button = document.getElementById('server_selection_button')
 const user_text               = document.getElementById('user_text')
+const guildGameVersion        = document.getElementById('guildGameVersion')
+const guildPlayerRecord = createGuildPlayerRecord(document.getElementById('guildPlayerBlock'), ConfigManager, remote.safeStorage, Lang)
+let guildRecordServer
+
+document.getElementById('guildLauncherVersion').textContent = 'v' + remote.app.getVersion()
 
 const loggerLanding = LoggerUtil.getLogger('Landing')
+const launchRecordKey = 'msrgirin.launchRecord.v1'
+let gameFileWorkActive = false
+
+function readLaunchRecord(){
+    return localStorage.getItem(launchRecordKey) || '아직 실행 기록이 없습니다.'
+}
+
+function appendLaunchRecord(message, reset = false){
+    const previous = reset ? [] : (localStorage.getItem(launchRecordKey) ?? '').split('\n').filter(Boolean)
+    localStorage.setItem(launchRecordKey, [...previous, new Date().toLocaleTimeString('ko-KR') + '  ' + message].slice(-40).join('\n'))
+}
 
 /* Launch Progress Wrapper Functions */
 
@@ -98,39 +118,181 @@ function setLaunchEnabled(val){
     document.getElementById('launch_button').disabled = !val
 }
 
-// Bind launch button
-document.getElementById('launch_button').addEventListener('click', async e => {
+async function getEffectiveJavaOptions(server){
+    const javaOptions = { ...server.effectiveJavaOptions }
+    const versionProcessor = new MojangIndexProcessor(
+        ConfigManager.getCommonDirectory(),
+        server.rawServer.minecraftVersion
+    )
+    const versionData = await versionProcessor.getVersionJson()
+    const requiredMajor = Number(versionData.javaVersion?.majorVersion)
+
+    if(Number.isInteger(requiredMajor)){
+        const suggestedMajor = Number(javaOptions.suggestedMajor)
+        const minimumMajor = Number.isInteger(suggestedMajor) ? Math.max(requiredMajor, suggestedMajor) : requiredMajor
+        const requiredRange = `>=${minimumMajor}.0.0`
+        if(landingSemver.intersects(javaOptions.supported, requiredRange)){
+            javaOptions.supported = landingSemver.validRange(`${javaOptions.supported} ${requiredRange}`)
+        } else {
+            loggerLanding.warn(`Distribution Java range ${javaOptions.supported} does not include Minecraft's required Java ${minimumMajor}; using the Minecraft minimum.`)
+            javaOptions.supported = requiredRange
+        }
+        javaOptions.suggestedMajor = minimumMajor
+    }
+
+    return javaOptions
+}
+
+const launcherProfile = document.getElementById('launcherProfile')
+launcherProfile.value = localStorage.getItem('msrgirin.launchProfile') === 'fabric' ? 'fabric' : 'vanilla'
+launcherProfile.addEventListener('change', () => localStorage.setItem('msrgirin.launchProfile', launcherProfile.value))
+
+const launcherNotice = document.getElementById('launcherNotice')
+const launcherNoticeMessage = document.getElementById('launcherNoticeMessage')
+const launcherDistributionRetry = document.createElement('button')
+launcherDistributionRetry.type = 'button'
+launcherDistributionRetry.className = 'landingInlineButton'
+launcherDistributionRetry.textContent = '배포 설정 다시 받기'
+
+function updateLauncherNotice(data){
+    const announcement = data.rawDistribution.announcement
+    const message = typeof announcement === 'string' ? announcement.trim().slice(0, 280) : ''
+    launcherNoticeMessage.textContent = message
+    if(DistroAPI.remoteAvailable === false){
+        if(message){
+            launcherNoticeMessage.append(document.createElement('br'))
+        }
+        launcherNoticeMessage.append('최신 배포 설정을 받지 못해 저장된 설정을 사용 중입니다. ', launcherDistributionRetry)
+    }
+    launcherNotice.hidden = !message && DistroAPI.remoteAvailable !== false
+}
+
+launcherDistributionRetry.onclick = async () => {
+    launcherDistributionRetry.disabled = true
+    try {
+        const data = await DistroAPI.refreshDistributionOrFallback()
+        if(data){
+            onDistroRefresh(data)
+        }
+    } catch(err) {
+        loggerLanding.warn('Distribution retry failed.', err)
+    } finally {
+        launcherDistributionRetry.disabled = false
+    }
+}
+
+const refreshMinecraftServerStatus = document.getElementById('refreshMinecraftServerStatus')
+const serverStatusPing = document.getElementById('server_status_ping')
+
+refreshMinecraftServerStatus.onclick = async () => {
+    refreshMinecraftServerStatus.disabled = true
+    refreshMinecraftServerStatus.setAttribute('aria-busy', 'true')
+    try {
+        await refreshServerStatus()
+    } catch(err) {
+        loggerLanding.warn('Unable to check Minecraft server status.', err)
+    } finally {
+        refreshMinecraftServerStatus.removeAttribute('aria-busy')
+        refreshMinecraftServerStatus.disabled = !currentLauncherAddress
+    }
+}
+let currentLauncherAddress = ''
+let lastDisplayedServerStatus = null
+let consecutiveServerStatusFailures = 0
+
+async function launchSelectedProfile(){
+    const button = document.getElementById('launch_button')
+    if(button.disabled || proc || gameFileWorkActive || settingsDistributionApply.disabled){
+        return
+    }
+    button.disabled = true
+    appendLaunchRecord('실행 요청 · ' + (launcherProfile.value === 'fabric' ? 'Fabric' : '바닐라'), true)
+    setLaunchDetails(Lang.queryJS('landing.launch.pleaseWait'))
+    toggleLaunchArea(true)
     loggerLanding.info('Launching game..')
     try {
         const server = (await DistroAPI.getDistribution()).getServerById(ConfigManager.getSelectedServer())
+        setLaunchDetails('서버 상태 확인 중…')
+        let status = await refreshServerStatus(server)
+        if(status.state === 'offline'){
+            status = await refreshServerStatus(server)
+        }
+        if(status.state !== 'online' && !await confirmLocalGameLaunch(status.state)){
+            toggleLaunchArea(false)
+            return
+        }
+        const connectAddress = status.state === 'online' ? server.rawServer.address : null
+        if(status.state !== 'online'){
+            const reason = status.state === 'unconfigured' ? '서버 준비 중' : '서버 응답 없음'
+            appendLaunchRecord(reason + ' · 서버 접속 없이 실행')
+        }
+        const javaOptions = await getEffectiveJavaOptions(server)
+        appendLaunchRecord('게임 ' + server.rawServer.minecraftVersion + ' · 필요 Java ' + javaOptions.suggestedMajor)
         const jExe = ConfigManager.getJavaExecutable(ConfigManager.getSelectedServer())
         if(jExe == null){
-            await asyncSystemScan(server.effectiveJavaOptions)
+            await asyncSystemScan(javaOptions, true, connectAddress)
         } else {
 
             setLaunchDetails(Lang.queryJS('landing.launch.pleaseWait'))
             toggleLaunchArea(true)
             setLaunchPercentage(0, 100)
 
-            const details = await validateSelectedJvm(ensureJavaDirIsRoot(jExe), server.effectiveJavaOptions.supported)
+            const details = await validateSelectedJvm(ensureJavaDirIsRoot(jExe), javaOptions.supported)
             if(details != null){
                 loggerLanding.info('Jvm Details', details)
-                await dlAsync()
+                if(/^[0-9.]+$/.test(details.semverStr ?? '')) appendLaunchRecord('선택한 Java ' + details.semverStr)
+                await dlAsync(true, connectAddress)
 
             } else {
-                await asyncSystemScan(server.effectiveJavaOptions)
+                await asyncSystemScan(javaOptions, true, connectAddress)
             }
         }
     } catch(err) {
         loggerLanding.error('Unhandled error in during launch process.', err)
-        showLaunchFailure(Lang.queryJS('landing.launch.failureTitle'), Lang.queryJS('landing.launch.failureText'))
+        showLaunchFailure('실행 준비 실패', 'Java 설정 또는 게임 버전 정보를 확인하지 못했습니다. 네트워크 연결과 Java 경로를 확인하세요.', launchSelectedProfile)
+    } finally {
+        button.disabled = false
     }
-})
+}
+document.getElementById('launch_button').addEventListener('click', () => launchSelectedProfile())
 
 // Bind settings button
 document.getElementById('settingsMediaButton').onclick = async e => {
     await prepareSettings()
     switchView(getCurrentView(), VIEWS.settings)
+}
+
+document.getElementById('screenshotFolderButton').onclick = async event => {
+    const button = event.currentTarget
+    button.disabled = true
+    try {
+        const serverId = ConfigManager.getSelectedServer()
+        if(!serverId){
+            throw new Error('No Minecraft profile is selected.')
+        }
+        const base = path.resolve(ConfigManager.getInstanceDirectory())
+        const folder = path.resolve(gameDirectory(base, serverId, launcherProfile.value === 'fabric'), 'screenshots')
+        const relative = path.relative(base, folder)
+        if(relative.split(path.sep)[0] === '..' || path.isAbsolute(relative)){
+            throw new Error('The screenshot directory is outside the game data folder.')
+        }
+        await makeScreenshotDirectory(folder, { recursive: true })
+        const error = await shell.openPath(folder)
+        if(error){
+            throw new Error(error)
+        }
+    } catch(error) {
+        loggerLanding.warn('Unable to open the screenshot folder.', error)
+        setOverlayContent(
+            Lang.queryJS('landing.screenshotFolder.errorTitle'),
+            Lang.queryJS('landing.screenshotFolder.errorDescription'),
+            Lang.queryJS('landing.launch.okay')
+        )
+        setOverlayHandler(null)
+        toggleOverlay(true)
+    } finally {
+        button.disabled = false
+    }
 }
 
 // Bind avatar overlay button.
@@ -143,34 +305,41 @@ document.getElementById('avatarOverlay').onclick = async e => {
 
 // Bind selected account
 function updateSelectedAccount(authUser){
-    let username = Lang.queryJS('landing.selectedAccount.noAccountSelected')
-    if(authUser != null){
-        if(authUser.displayName != null){
-            username = authUser.displayName
-        }
-        if(authUser.uuid != null){
-            document.getElementById('avatarContainer').style.backgroundImage = `url('https://mc-heads.net/body/${authUser.uuid}/right')`
-        }
-    }
-    user_text.innerHTML = username
+    const username = authUser?.displayName ?? Lang.queryJS('landing.selectedAccount.noAccountSelected')
+    user_text.textContent = username
+    user_text.title = username
+    guildPlayerRecord.select(authUser, guildRecordServer)
 }
 updateSelectedAccount(ConfigManager.getSelectedAccount())
 
 // Bind selected server
 function updateSelectedServer(serv){
+    if(currentLauncherAddress !== (serv?.rawServer.address ?? '')){
+        lastDisplayedServerStatus = null
+        consecutiveServerStatusFailures = 0
+        renderServerStatus({ state: serv?.hostname ? 'pending' : 'unconfigured' })
+    }
+    currentLauncherAddress = serv?.rawServer.address ?? ''
+    refreshMinecraftServerStatus.disabled = !currentLauncherAddress
     if(getCurrentView() === VIEWS.settings){
         fullSettingsSave()
     }
     ConfigManager.setSelectedServer(serv != null ? serv.rawServer.id : null)
     ConfigManager.save()
-    server_selection_button.innerHTML = '&#8226; ' + (serv != null ? serv.rawServer.name : Lang.queryJS('landing.noSelection'))
+    guildRecordServer = serv?.rawServer
+    guildPlayerRecord.select(ConfigManager.getSelectedAccount(), guildRecordServer)
+    server_selection_button.textContent = serv?.rawServer.name ?? Lang.queryJS('landing.selectedServer.noSelection')
+    server_selection_button.title = server_selection_button.textContent
+    const gameVersion = serv?.rawServer.minecraftVersion
+    guildGameVersion.hidden = !gameVersion
+    guildGameVersion.textContent = gameVersion ? ' · ' + gameVersion : ''
     if(getCurrentView() === VIEWS.settings){
         animateSettingsTabRefresh()
     }
     setLaunchEnabled(serv != null)
 }
 // Real text is set in uibinder.js on distributionIndexDone.
-server_selection_button.innerHTML = '&#8226; ' + Lang.queryJS('landing.selectedServer.loading')
+server_selection_button.textContent = Lang.queryJS('landing.selectedServer.loading')
 server_selection_button.onclick = async e => {
     e.target.blur()
     await toggleServerSelection(true)
@@ -235,35 +404,117 @@ const refreshMojangStatuses = async function(){
     document.getElementById('mojang_status_icon').style.color = MojangRestAPI.statusToHex(status)
 }
 
-const refreshServerStatus = async (fade = false) => {
-    loggerLanding.info('Refreshing Server Status')
-    const serv = (await DistroAPI.getDistribution()).getServerById(ConfigManager.getSelectedServer())
+const serverStatusRequests = new Map()
+const serverStatusIntervalMs = 5000
+const serverStatusTimeoutMs = 6000
+const serverStatusOfflineThreshold = 2
 
-    let pLabel = Lang.queryJS('landing.serverStatus.server')
-    let pVal = Lang.queryJS('landing.serverStatus.offline')
-
+async function probeMinecraftServer(server){
+    let timeout
+    const startedAt = performance.now()
     try {
-
-        const servStat = await getServerStatus(47, serv.hostname, serv.port)
-        console.log(servStat)
-        pLabel = Lang.queryJS('landing.serverStatus.players')
-        pVal = servStat.players.online + '/' + servStat.players.max
-
-    } catch (err) {
-        loggerLanding.warn('Unable to refresh server status, assuming offline.')
-        loggerLanding.debug(err)
+        const response = await Promise.race([
+            getServerStatus(-1, server.hostname, server.port),
+            new Promise((_, reject) => {
+                timeout = setTimeout(() => reject(new Error('Server status request timed out.')), serverStatusTimeoutMs)
+            })
+        ])
+        return {
+            state: 'online',
+            players: response.players,
+            pingMs: Math.round(performance.now() - startedAt),
+            checkedAt: new Date()
+        }
+    } catch(err) {
+        return { state: 'offline', checkedAt: new Date() }
+    } finally {
+        clearTimeout(timeout)
     }
-    if(fade){
-        $('#server_status_wrapper').fadeOut(250, () => {
-            document.getElementById('landingPlayerLabel').innerHTML = pLabel
-            document.getElementById('player_count').innerHTML = pVal
-            $('#server_status_wrapper').fadeIn(500)
-        })
-    } else {
-        document.getElementById('landingPlayerLabel').innerHTML = pLabel
-        document.getElementById('player_count').innerHTML = pVal
+}
+
+function renderServerStatus({ state, players, pingMs, checkedAt }){
+    const checkedHint = checkedAt
+        ? '\n마지막 확인 ' + checkedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+        : ''
+    refreshMinecraftServerStatus.title = '서버 상태 새로고침' + checkedHint
+    const labels = {
+        pending: '서버 상태 확인 중',
+        unconfigured: '서버 준비 중',
+        offline: '서버 응답 없음',
+        online: '서버 온라인'
     }
-    
+    const light = document.getElementById('server_status_light')
+    light.dataset.state = state
+    light.hidden = state === 'online'
+    light.title = labels[state]
+    document.getElementById('landingPlayerLabel').textContent = state === 'online' ? '서버 열림' : labels[state]
+    document.getElementById('player_count').textContent =
+        state === 'online' && players ? players.online + ' / ' + players.max : '—'
+    serverStatusPing.textContent = state === 'online' ? formatServerStatusPing(pingMs) : '—'
+}
+
+function formatServerStatusPing(pingMs){
+    return Number.isFinite(pingMs) ? pingMs + ' ms' : '—'
+}
+
+function updateDisplayedServerStatus(status, serverName){
+    const serverReopened = status.state === 'online' && consecutiveServerStatusFailures >= serverStatusOfflineThreshold
+    consecutiveServerStatusFailures = status.state === 'offline' ? consecutiveServerStatusFailures + 1 : 0
+    if(lastDisplayedServerStatus?.state === 'online' && status.state === 'offline'
+        && consecutiveServerStatusFailures < serverStatusOfflineThreshold){
+        serverStatusPing.textContent = formatServerStatusPing()
+        return
+    }
+    lastDisplayedServerStatus = status
+    renderServerStatus(status)
+    if(serverReopened && process.platform === 'win32' && ConfigManager.getServerOnlineNotification()){
+        ipcRenderer.send('serverOnlineNotification', serverName)
+    }
+}
+
+async function refreshServerStatus(server){
+    if(!server){
+        const distro = await DistroAPI.getDistribution()
+        server = distro.getServerById(ConfigManager.getSelectedServer())
+    }
+    if(!server?.hostname){
+        const status = { state: 'unconfigured' }
+        renderServerStatus(status)
+        return status
+    }
+
+    const address = server.rawServer.address
+    if(!serverStatusRequests.has(address)){
+        const request = probeMinecraftServer(server).then(status => {
+            if(currentLauncherAddress === address){
+                updateDisplayedServerStatus(status, server.rawServer.name)
+            }
+            return status
+        }).finally(() => serverStatusRequests.delete(address))
+        serverStatusRequests.set(address, request)
+    }
+    return serverStatusRequests.get(address)
+}
+
+function confirmLocalGameLaunch(state){
+    const unconfigured = state === 'unconfigured'
+    return new Promise(resolve => {
+        setOverlayContent(
+            unconfigured ? '서버 준비 중' : '서버에 연결할 수 없습니다',
+            unconfigured
+                ? '서버 주소가 아직 등록되지 않았습니다. 서버에 접속하지 않고 Minecraft를 실행할까요?'
+                : '서버가 닫혀 있거나 응답하지 않습니다. 서버에 접속하지 않고 Minecraft를 실행할까요?',
+            'Minecraft 실행',
+            '취소'
+        )
+        const finish = accepted => {
+            toggleOverlay(false)
+            resolve(accepted)
+        }
+        setOverlayHandler(() => finish(true))
+        setDismissHandler(() => finish(false))
+        toggleOverlay(true, true)
+    })
 }
 
 refreshMojangStatuses()
@@ -271,8 +522,12 @@ refreshMojangStatuses()
 
 // Refresh statuses every hour. The status page itself refreshes every day so...
 let mojangStatusListener = setInterval(() => refreshMojangStatuses(true), 60*60*1000)
-// Set refresh rate to once every 5 minutes.
-let serverStatusListener = setInterval(() => refreshServerStatus(true), 300000)
+// Keep the server state current while the launcher is open.
+setInterval(() => {
+    if(currentLauncherAddress && !serverStatusRequests.has(currentLauncherAddress)){
+        refreshServerStatus().catch(err => loggerLanding.warn('Unable to refresh Minecraft server status.', err))
+    }
+}, serverStatusIntervalMs)
 
 /**
  * Shows an error overlay, toggles off the launch area.
@@ -280,14 +535,15 @@ let serverStatusListener = setInterval(() => refreshServerStatus(true), 300000)
  * @param {string} title The overlay title.
  * @param {string} desc The overlay description.
  */
-function showLaunchFailure(title, desc){
-    setOverlayContent(
-        title,
-        desc,
-        Lang.queryJS('landing.launch.okay')
-    )
-    setOverlayHandler(null)
-    toggleOverlay(true)
+function showLaunchFailure(title, desc, retry = null){
+    appendLaunchRecord('실패 · ' + title.replace(/<[^>]*>/g, ''))
+    setOverlayContent(title, desc, retry ? '다시 시도' : Lang.queryJS('landing.launch.okay'), '닫기')
+    setDismissHandler(null)
+    setOverlayHandler(retry ? () => {
+        toggleOverlay(false)
+        void retry()
+    } : null)
+    toggleOverlay(true, retry != null)
     toggleLaunchArea(false)
 }
 
@@ -298,7 +554,7 @@ function showLaunchFailure(title, desc){
  * 
  * @param {boolean} launchAfter Whether we should begin to launch after scanning. 
  */
-async function asyncSystemScan(effectiveJavaOptions, launchAfter = true){
+async function asyncSystemScan(effectiveJavaOptions, launchAfter = true, connectAddress = null){
 
     setLaunchDetails(Lang.queryJS('landing.systemScan.checking'))
     toggleLaunchArea(true)
@@ -310,6 +566,7 @@ async function asyncSystemScan(effectiveJavaOptions, launchAfter = true){
     )
 
     if(jvmDetails == null) {
+        appendLaunchRecord('호환 Java 없음 · 필요 버전 ' + effectiveJavaOptions.suggestedMajor)
         // If the result is null, no valid Java installation was found.
         // Show this information to the user.
         setOverlayContent(
@@ -318,15 +575,15 @@ async function asyncSystemScan(effectiveJavaOptions, launchAfter = true){
             Lang.queryJS('landing.systemScan.installJava'),
             Lang.queryJS('landing.systemScan.installJavaManually')
         )
-        setOverlayHandler(() => {
+        setOverlayHandler(async () => {
             setLaunchDetails(Lang.queryJS('landing.systemScan.javaDownloadPrepare'))
             toggleOverlay(false)
             
             try {
-                downloadJava(effectiveJavaOptions, launchAfter)
+                await downloadJava(effectiveJavaOptions, launchAfter, connectAddress)
             } catch(err) {
                 loggerLanding.error('Unhandled error in Java Download', err)
-                showLaunchFailure(Lang.queryJS('landing.systemScan.javaDownloadFailureTitle'), Lang.queryJS('landing.systemScan.javaDownloadFailureText'))
+                showLaunchFailure(Lang.queryJS('landing.systemScan.javaDownloadFailureTitle'), Lang.queryJS('landing.systemScan.javaDownloadFailureText'), launchSelectedProfile)
             }
         })
         setDismissHandler(() => {
@@ -345,7 +602,7 @@ async function asyncSystemScan(effectiveJavaOptions, launchAfter = true){
                 setDismissHandler(() => {
                     toggleOverlay(false, true)
 
-                    asyncSystemScan(effectiveJavaOptions, launchAfter)
+                    asyncSystemScan(effectiveJavaOptions, launchAfter, connectAddress)
                 })
                 $('#overlayContent').fadeIn(250)
             })
@@ -365,74 +622,59 @@ async function asyncSystemScan(effectiveJavaOptions, launchAfter = true){
         // TODO Callback hell, refactor
         // TODO Move this out, separate concerns.
         if(launchAfter){
-            await dlAsync()
+            await dlAsync(true, connectAddress)
         }
     }
 
 }
 
-async function downloadJava(effectiveJavaOptions, launchAfter = true) {
-
-    // TODO Error handling.
-    // asset can be null.
+async function downloadJava(effectiveJavaOptions, launchAfter = true, connectAddress = null) {
     const asset = await latestOpenJDK(
         effectiveJavaOptions.suggestedMajor,
         ConfigManager.getDataDirectory(),
         effectiveJavaOptions.distribution)
 
-    if(asset == null) {
+    if(asset == null){
         throw new Error(Lang.queryJS('landing.downloadJava.findJdkFailure'))
     }
 
-    let received = 0
-    await downloadFile(asset.url, asset.path, ({ transferred }) => {
-        received = transferred
-        setDownloadPercentage(Math.trunc((transferred/asset.size)*100))
-    })
-    setDownloadPercentage(100)
+    let extractListener
+    let newJavaExec
+    try {
+        await downloadFile(asset.url, asset.path, ({ transferred }) => {
+            if(Number.isFinite(asset.size) && asset.size > 0){
+                setDownloadPercentage(Math.min(100, Math.trunc(transferred / asset.size * 100)))
+            }
+        })
 
-    if(received != asset.size) {
-        loggerLanding.warn(`Java Download: Expected ${asset.size} bytes but received ${received}`)
-        if(!await validateLocalFile(asset.path, asset.algo, asset.hash)) {
-            log.error(`Hashes do not match, ${asset.id} may be corrupted.`)
-            // Don't know how this could happen, but report it.
+        const expectedHash = typeof asset.hash === 'string' ? asset.hash.trim().toLowerCase() : ''
+        if(!expectedHash || !await validateLocalFile(asset.path, asset.algo, expectedHash)){
+            loggerLanding.error('Java download failed checksum verification.', asset.id)
             throw new Error(Lang.queryJS('landing.downloadJava.javaDownloadCorruptedError'))
         }
+
+        remote.getCurrentWindow().setProgressBar(2)
+        const message = Lang.queryJS('landing.downloadJava.extractingJava')
+        let dots = 0
+        setLaunchDetails(message)
+        extractListener = setInterval(() => {
+            dots = (dots + 1) % 4
+            setLaunchDetails(message + '.'.repeat(dots))
+        }, 750)
+
+        newJavaExec = await extractJdk(asset.path)
+        if(!newJavaExec || !await validateSelectedJvm(ensureJavaDirIsRoot(newJavaExec), effectiveJavaOptions.supported)){
+            throw new Error(Lang.queryJS('landing.systemScan.javaDownloadFailureText'))
+        }
+    } finally {
+        clearInterval(extractListener)
+        remote.getCurrentWindow().setProgressBar(-1)
     }
 
-    // Extract
-    // Show installing progress bar.
-    remote.getCurrentWindow().setProgressBar(2)
-
-    // Wait for extration to complete.
-    const eLStr = Lang.queryJS('landing.downloadJava.extractingJava')
-    let dotStr = ''
-    setLaunchDetails(eLStr)
-    const extractListener = setInterval(() => {
-        if(dotStr.length >= 3){
-            dotStr = ''
-        } else {
-            dotStr += '.'
-        }
-        setLaunchDetails(eLStr + dotStr)
-    }, 750)
-
-    const newJavaExec = await extractJdk(asset.path)
-
-    // Extraction complete, remove the loading from the OS progress bar.
-    remote.getCurrentWindow().setProgressBar(-1)
-
-    // Extraction completed successfully.
     ConfigManager.setJavaExecutable(ConfigManager.getSelectedServer(), newJavaExec)
     ConfigManager.save()
-
-    clearInterval(extractListener)
     setLaunchDetails(Lang.queryJS('landing.downloadJava.javaInstalled'))
-
-    // TODO Callback hell
-    // Refactor the launch functions
-    asyncSystemScan(effectiveJavaOptions, launchAfter)
-
+    await asyncSystemScan(effectiveJavaOptions, launchAfter, connectAddress)
 }
 
 // Keep reference to Minecraft Process
@@ -445,13 +687,99 @@ const GAME_JOINED_REGEX = /\[.+\]: Sound engine started/
 const GAME_LAUNCH_REGEX = /^\[.+\]: (?:MinecraftForge .+ Initialized|ModLauncher .+ starting: .+|Loading Minecraft .+ with Fabric Loader .+)$/
 const MIN_LINGER = 5000
 
-async function dlAsync(login = true) {
+function launchWindowsGame(builder, logger){
+    const client = proc = builder.build()
+    let windowConfirmed = false
+    const onGameWindowReady = (_event, pid) => {
+        if(pid !== client.pid){
+            return
+        }
+        ipcRenderer.removeListener('minecraftWindowReady', onGameWindowReady)
+        if(proc !== client || client.exitCode != null || client.signalCode != null){
+            return
+        }
+        windowConfirmed = true
+        appendLaunchRecord('게임 창 확인 · 런처 종료')
+        ipcRenderer.send('quitForMinecraft', pid)
+    }
+    client.once('spawn', () => {
+        ipcRenderer.on('minecraftWindowReady', onGameWindowReady)
+        ipcRenderer.send('watchMinecraftWindow', client.pid, client.nativePath, ConfigManager.getReopenAfterGame())
+    })
+    client.once('error', err => {
+        proc = null
+        logger.error('Java process failed to start.', err)
+        showLaunchFailure('Java 실행 실패', '설정의 Java 경로가 유효한지 확인하세요.', launchSelectedProfile)
+    })
+    client.once('close', (code, signal) => {
+        ipcRenderer.removeListener('minecraftWindowReady', onGameWindowReady)
+        if(proc !== client){
+            return
+        }
+        proc = null
+        appendLaunchRecord('게임 종료 · 코드 ' + (Number.isInteger(code) ? code : '없음'))
+        if(!windowConfirmed){
+            showLaunchFailure('게임이 시작 중 종료되었습니다', 'Java 설정과 최근 추가한 모드를 확인한 뒤 다시 시도하세요.', launchSelectedProfile)
+        }
+    })
+}
+
+async function inspectGameAssets(server, onStage){
+    const processor = new MojangIndexProcessor(ConfigManager.getCommonDirectory(), server.rawServer.minecraftVersion)
+    await processor.init()
+    let stage = 0
+    const missing = await processor.validate(async () => {
+        onStage(++stage, processor.totalStages())
+    })
+    return { processor, assets: Object.values(missing).flat() }
+}
+
+async function repairSelectedGameProfile(profile, showStatus){
+    if(gameFileWorkActive || proc || document.getElementById('launch_button').disabled || settingsDistributionApply.disabled){
+        showStatus('다른 런처 작업 또는 게임 실행이 끝난 뒤 다시 시도하세요.')
+        return
+    }
+    gameFileWorkActive = true
+    try {
+        showStatus('게임 파일 검사 중…')
+        const distro = await DistroAPI.getDistribution()
+        const server = distro.getServerById(ConfigManager.getSelectedServer()) ?? distro.getMainServer()
+        const { assets } = await inspectGameAssets(server, (stage, total) => showStatus(stage + '/' + total + '단계 검사 완료'))
+        const count = await repairAssets(assets, (done, total) => showStatus(done + '/' + total + '개 게임 파일 복구 중…'))
+        if(profile === 'fabric'){
+            showStatus('Fabric 라이브러리 검사 및 복구 중…')
+            await prepareFabric(path.join(ConfigManager.getCommonDirectory(), 'libraries'), server.rawServer.minecraftVersion)
+        }
+        showStatus('검사 완료 · 게임 파일 ' + count + '개 복구' + (profile === 'fabric' ? ' · Fabric 라이브러리 확인 완료' : ''))
+    } catch(err){
+        showStatus('복구 실패. 네트워크 및 저장 공간을 확인한 뒤 다시 시도하세요.')
+    } finally {
+        gameFileWorkActive = false
+    }
+}
+
+async function dlAsync(login = true, connectAddress = null) {
+    if(gameFileWorkActive || settingsDistributionApply.disabled){
+        toggleLaunchArea(false)
+        return
+    }
+    gameFileWorkActive = true
+    try {
+        return await runGameLaunch(login, connectAddress)
+    } finally {
+        gameFileWorkActive = false
+    }
+}
+
+async function runGameLaunch(login, connectAddress){
 
     // Login parameter is temporary for debug purposes. Allows testing the validation/downloads without
     // launching the game.
 
     const loggerLaunchSuite = LoggerUtil.getLogger('LaunchSuite')
+    const useFabric = launcherProfile.value === 'fabric'
 
+    appendLaunchRecord('배포 설정 확인')
     setLaunchDetails(Lang.queryJS('landing.dlAsync.loadingServerInfo'))
 
     let distro
@@ -459,17 +787,33 @@ async function dlAsync(login = true) {
     try {
         distro = await DistroAPI.refreshDistributionOrFallback()
         onDistroRefresh(distro)
+        if(DistroAPI.remoteAvailable === false) appendLaunchRecord('배포 서버 연결 실패 · 저장된 설정 사용')
     } catch(err) {
         loggerLaunchSuite.error('Unable to refresh distribution index.', err)
-        showLaunchFailure(Lang.queryJS('landing.dlAsync.fatalError'), Lang.queryJS('landing.dlAsync.unableToLoadDistributionIndex'))
+        showLaunchFailure(Lang.queryJS('landing.dlAsync.fatalError'), Lang.queryJS('landing.dlAsync.unableToLoadDistributionIndex'), launchSelectedProfile)
         return
     }
 
     const serv = distro.getServerById(ConfigManager.getSelectedServer())
+    if(connectAddress && serv.rawServer.address !== connectAddress){
+        showLaunchFailure('서버 주소가 변경되었습니다', '새 주소의 서버 상태를 확인한 뒤 다시 접속하세요.', launchSelectedProfile)
+        return
+    }
 
     if(login) {
-        if(ConfigManager.getSelectedAccount() == null){
-            loggerLanding.error('You must be logged into an account.')
+        const account = ConfigManager.getSelectedAccount()
+        if(!account){
+            appendLaunchRecord('로그인 필요')
+            toggleLaunchArea(false)
+            loginOptionsViewOnLoginSuccess = VIEWS.landing
+            loginOptionsViewOnLoginCancel = VIEWS.landing
+            loginOptionsCancelEnabled(true)
+            switchView(getCurrentView(), VIEWS.loginOptions)
+            return
+        }
+        if(account.type === 'microsoft' && !await validateSelectedAccount()){
+            appendLaunchRecord('Microsoft 로그인 갱신 실패')
+            toggleLaunchArea(false)
             return
         }
     }
@@ -478,89 +822,97 @@ async function dlAsync(login = true) {
     toggleLaunchArea(true)
     setLaunchPercentage(0, 100)
 
-    const fullRepairModule = new FullRepair(
-        ConfigManager.getCommonDirectory(),
-        ConfigManager.getInstanceDirectory(),
-        ConfigManager.getLauncherDirectory(),
-        ConfigManager.getSelectedServer(),
-        DistroAPI.isDevMode()
-    )
-
-    fullRepairModule.spawnReceiver()
-
-    fullRepairModule.childProcess.on('error', (err) => {
-        loggerLaunchSuite.error('Error during launch', err)
-        showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringLaunchTitle'), err.message || Lang.queryJS('landing.dlAsync.errorDuringLaunchText'))
-    })
-    fullRepairModule.childProcess.on('close', (code, _signal) => {
-        if(code !== 0){
-            loggerLaunchSuite.error(`Full Repair Module exited with code ${code}, assuming error.`)
-            showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringLaunchTitle'), Lang.queryJS('landing.dlAsync.seeConsoleForDetails'))
-        }
-    })
-
-    loggerLaunchSuite.info('Validating files.')
-    setLaunchDetails(Lang.queryJS('landing.dlAsync.validatingFileIntegrity'))
-    let invalidFileCount = 0
+    let processor
+    let assets
     try {
-        invalidFileCount = await fullRepairModule.verifyFiles(percent => {
-            setLaunchPercentage(percent)
+        appendLaunchRecord('게임 파일 검사')
+        setLaunchDetails(Lang.queryJS('landing.dlAsync.validatingFileIntegrity'))
+        const result = await inspectGameAssets(serv, (stage, total) => {
+            setLaunchPercentage(Math.round(stage * 100 / total))
         })
-        setLaunchPercentage(100)
-    } catch (err) {
-        loggerLaunchSuite.error('Error during file validation.')
-        showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringFileVerificationTitle'), err.displayable || Lang.queryJS('landing.dlAsync.seeConsoleForDetails'))
+        processor = result.processor
+        assets = result.assets
+    } catch(err) {
+        loggerLaunchSuite.error('Error during file verification.', err)
+        showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringFileVerificationTitle'), '게임 파일 또는 버전 정보를 확인하지 못했습니다. 네트워크 연결과 저장 공간을 확인하세요.', launchSelectedProfile)
         return
     }
-    
 
-    if(invalidFileCount > 0) {
-        loggerLaunchSuite.info('Downloading files.')
+    if(assets.length > 0){
+        appendLaunchRecord('게임 파일 복구 · 검사 대상 ' + assets.length + '개')
         setLaunchDetails(Lang.queryJS('landing.dlAsync.downloadingFiles'))
-        setLaunchPercentage(0)
+        setDownloadPercentage(0)
         try {
-            await fullRepairModule.download(percent => {
-                setDownloadPercentage(percent)
-            })
-            setDownloadPercentage(100)
+            await repairAssets(assets, (done, total) => setDownloadPercentage(Math.round(done * 100 / total)))
         } catch(err) {
-            loggerLaunchSuite.error('Error during file download.')
-            showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringFileDownloadTitle'), err.displayable || Lang.queryJS('landing.dlAsync.seeConsoleForDetails'))
+            loggerLaunchSuite.error('Error during file download.', err)
+            showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringFileDownloadTitle'), '네트워크 연결과 저장 공간을 확인한 뒤 다시 시도하세요.', launchSelectedProfile)
             return
+        } finally {
+            remote.getCurrentWindow().setProgressBar(-1)
         }
-    } else {
-        loggerLaunchSuite.info('No invalid files, skipping download.')
     }
 
-    // Remove download bar.
-    remote.getCurrentWindow().setProgressBar(-1)
-
-    fullRepairModule.destroyReceiver()
-
     setLaunchDetails(Lang.queryJS('landing.dlAsync.preparingToLaunch'))
+    const versionData = await processor.getVersionJson()
 
-    const mojangIndexProcessor = new MojangIndexProcessor(
-        ConfigManager.getCommonDirectory(),
-        serv.rawServer.minecraftVersion)
-    const distributionIndexProcessor = new DistributionIndexProcessor(
-        ConfigManager.getCommonDirectory(),
-        distro,
-        serv.rawServer.id
-    )
-
-    const modLoaderData = await distributionIndexProcessor.loadModLoaderVersionJson(serv)
-    const versionData = await mojangIndexProcessor.getVersionJson()
+    let fabricProfile = null
+    if(useFabric){
+        try {
+            appendLaunchRecord('Fabric 라이브러리 검사')
+            setLaunchDetails('Fabric 라이브러리 확인 중…')
+            fabricProfile = await prepareFabric(path.join(ConfigManager.getCommonDirectory(), 'libraries'), versionData.id)
+        } catch(err) {
+            loggerLaunchSuite.error('Fabric setup failed.', err)
+            showLaunchFailure('Fabric 준비 실패', 'Fabric 라이브러리를 받거나 검증하지 못했습니다. 네트워크 연결을 확인하세요.', launchSelectedProfile)
+            return
+        }
+    }
 
     if(login) {
         const authUser = ConfigManager.getSelectedAccount()
+        let authXuid = null
+        if(authUser.type === 'microsoft' && JSON.stringify(versionData.arguments?.game || []).includes('${auth_xuid}')){
+            authXuid = await LauncherAuthManager.getSelectedXboxXuid()
+            if(authXuid == null){
+                loggerLaunchSuite.warn('Unable to retrieve the Xbox user ID required by this Minecraft version.')
+            }
+        }
         loggerLaunchSuite.info(`Sending selected account (${authUser.displayName}) to ProcessBuilder.`)
-        let pb = new ProcessBuilder(serv, versionData, modLoaderData, authUser, remote.app.getVersion())
+        let pb = new ProcessBuilder(serv, versionData, fabricProfile, authUser, remote.app.getVersion(), authXuid, connectAddress != null && serv.rawServer.address === connectAddress)
+        if(pb.useFabricProfile){
+            try {
+                const { prepareManagedFabricPack } = require('./assets/js/managed-fabric-pack')
+                await prepareManagedFabricPack(pb.gameDir, serv.rawServer, DistroAPI.remoteAvailable === true)
+            } catch(err) {
+                loggerLaunchSuite.error('MSR Fabric pack setup failed.', err)
+                showLaunchFailure('MSR MOD 설치 실패', err.message, launchSelectedProfile)
+                return
+            }
+        }
         setLaunchDetails(Lang.queryJS('landing.dlAsync.launchingGame'))
+
+        if(process.platform === 'win32'){
+            try {
+                appendLaunchRecord('Java 프로세스 시작 요청')
+                launchWindowsGame(pb, loggerLaunchSuite)
+            } catch(err) {
+                loggerLaunchSuite.error('Error during launch', err)
+                showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringLaunchTitle'), Lang.queryJS('landing.dlAsync.checkConsoleForDetails'), launchSelectedProfile)
+            }
+            return
+        }
 
         // const SERVER_JOINED_REGEX = /\[.+\]: \[CHAT\] [a-zA-Z0-9_]{1,16} joined the game/
         const SERVER_JOINED_REGEX = new RegExp(`\\[.+\\]: \\[CHAT\\] ${authUser.displayName} joined the game`)
 
+        let ready = false
+        let launchClient
         const onLoadComplete = () => {
+            if(ready || proc !== launchClient){
+                return
+            }
+            ready = true
             toggleLaunchArea(false)
             if(hasRPC){
                 DiscordWrapper.updateDetails(Lang.queryJS('landing.discord.loading'))
@@ -576,7 +928,7 @@ async function dlAsync(login = true) {
         // the client application has started, and we can hide
         // the progress bar stuff.
         const tempListener = function(data){
-            if(GAME_LAUNCH_REGEX.test(data.trim())){
+            if(data.split(/\r?\n/).some(line => GAME_LAUNCH_REGEX.test(line.trim()) || /Setting user:|Reloading ResourceManager:/.test(line))){
                 const diff = Date.now()-start
                 if(diff < MIN_LINGER) {
                     setTimeout(onLoadComplete, MIN_LINGER-diff)
@@ -606,7 +958,25 @@ async function dlAsync(login = true) {
 
         try {
             // Build Minecraft process.
+            appendLaunchRecord('Java 프로세스 시작 요청')
             proc = pb.build()
+            const client = launchClient = proc
+            const startupTimer = setTimeout(onLoadComplete, 15000)
+            client.once('error', err => {
+                clearTimeout(startupTimer)
+                loggerLaunchSuite.error('Java process failed to start.', err)
+                showLaunchFailure('Java 실행 실패', '설정의 Java 경로가 유효한지 확인하세요.', launchSelectedProfile)
+            })
+            client.once('close', (code, signal) => {
+                clearTimeout(startupTimer)
+                proc = null
+                appendLaunchRecord('게임 종료 · 코드 ' + (Number.isInteger(code) ? code : '없음'))
+                if(code !== 0 && signal == null && client.pid != null){
+                    showLaunchFailure('게임이 오류로 종료되었습니다', 'Java 설정을 확인하세요. Fabric으로 실행했다면 최근 추가한 모드를 꺼 보고 다시 시도하세요.', launchSelectedProfile)
+                } else {
+                    toggleLaunchArea(false)
+                }
+            })
 
             // Bind listeners to stdout.
             proc.stdout.on('data', tempListener)
@@ -622,14 +992,13 @@ async function dlAsync(login = true) {
                     loggerLaunchSuite.info('Shutting down Discord Rich Presence..')
                     DiscordWrapper.shutdownRPC()
                     hasRPC = false
-                    proc = null
                 })
             }
 
         } catch(err) {
 
             loggerLaunchSuite.error('Error during launch', err)
-            showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringLaunchTitle'), Lang.queryJS('landing.dlAsync.checkConsoleForDetails'))
+            showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringLaunchTitle'), Lang.queryJS('landing.dlAsync.checkConsoleForDetails'), launchSelectedProfile)
 
         }
     }
@@ -664,7 +1033,6 @@ function slide_(up){
     const lCLLeft = document.querySelector('#landingContainer > #lower > #left')
     const lCLCenter = document.querySelector('#landingContainer > #lower > #center')
     const lCLRight = document.querySelector('#landingContainer > #lower > #right')
-    const newsBtn = document.querySelector('#landingContainer > #lower > #center #content')
     const landingContainer = document.getElementById('landingContainer')
     const newsContainer = document.querySelector('#landingContainer > #newsContainer')
 
@@ -675,7 +1043,6 @@ function slide_(up){
         lCLLeft.style.top = '-200vh'
         lCLCenter.style.top = '-200vh'
         lCLRight.style.top = '-200vh'
-        newsBtn.style.top = '130vh'
         newsContainer.style.top = '0px'
         //date.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: 'numeric'})
         //landingContainer.style.background = 'rgba(29, 29, 29, 0.55)'
@@ -683,7 +1050,6 @@ function slide_(up){
         setTimeout(() => {
             if(newsGlideCount === 1){
                 lCLCenter.style.transition = 'none'
-                newsBtn.style.transition = 'none'
             }
             newsGlideCount--
         }, 2000)
@@ -693,13 +1059,11 @@ function slide_(up){
         }, 2000)
         landingContainer.style.background = null
         lCLCenter.style.transition = null
-        newsBtn.style.transition = null
         newsContainer.style.top = '100%'
         lCUpper.style.top = '0px'
         lCLLeft.style.top = '0px'
         lCLCenter.style.top = '0px'
         lCLRight.style.top = '0px'
-        newsBtn.style.top = '10px'
     }
 }
 

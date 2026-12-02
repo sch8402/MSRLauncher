@@ -1,0 +1,665 @@
+:is(#landingContainer, #settingsContainer) {
+    --guild-wood: #352318;
+    --guild-gold: #be9361;
+    --guild-paper: #ead8b1;
+    --guild-ink: #38281b;
+    --guild-cream: #f8e8ca;
+    --guild-green: #345743;
+    --guild-gap: 8px;
+}
+
+#landingContainer {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(272px, 36%);
+    grid-template-rows: minmax(0, 1fr) 36px;
+    column-gap: var(--guild-gap);
+    padding: var(--guild-gap) 10px 0;
+    overflow: auto;
+    color: var(--guild-cream);
+    background: repeating-linear-gradient(0deg, #ffffff05 0 1px, transparent 1px 5px),
+        linear-gradient(130deg, #50331f, #2d1d14 72%);
+    box-shadow: inset 0 0 0 1px #99704a, inset 0 0 20px #24160e;
+}
+
+body:has(:is(#landingContainer, #settingsContainer):not([style*="display: none"])) #frameBar {
+    background-color: #382419;
+}
+
+#landingContainer > #upper,
+#landingContainer > #lower {
+    box-sizing: border-box;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    border: 1px solid #a07b51;
+    border-radius: 3px;
+}
+
+#landingContainer > #upper {
+    display: block;
+    background: linear-gradient(0deg, #181711f5, #211a1060 35%, transparent 67%),
+        linear-gradient(180deg, #26180e60, transparent 40%),
+        #60472e url('../images/backgrounds/3.jpg') 47% 51% / cover no-repeat;
+    box-shadow: inset 0 0 0 2px #2b1d1766;
+}
+
+#landingContainer .guild-player-block {
+    position: absolute;
+    inset: auto 20px 23px;
+    display: grid;
+    justify-items: start;
+    gap: 13px;
+}
+
+#landingContainer .guild-brand {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+#landingContainer #image_seal_container,
+#landingContainer #image_seal {
+    width: clamp(58px, 8.4vw, 86px);
+    height: clamp(58px, 8.4vw, 86px);
+}
+
+#landingContainer #image_seal_container {
+    flex: none;
+    margin: 0;
+}
+
+#landingContainer #image_seal {
+    display: block;
+    padding: 3px;
+    object-fit: contain;
+    border: 1px solid #d0a16e;
+    background: var(--guild-wood);
+    box-shadow: 0 4px 12px #0009, inset 0 0 0 2px #684629;
+}
+
+#landingContainer #image_seal_container[update]::before,
+#landingContainer #image_seal_container[update]::after {
+    box-shadow: 0 0 15px #e4bc70;
+}
+
+#landingContainer #updateAvailableTooltip {
+    box-sizing: content-box;
+    top: auto;
+    bottom: calc(100% + 10px);
+    left: 0;
+    height: auto;
+    background-color: var(--guild-wood);
+    border: 1px solid #a48052;
+    color: var(--guild-cream);
+}
+
+#landingContainer #updateAvailableTooltip::after {
+    top: 100%;
+    bottom: auto;
+    border-color: #a48052 transparent transparent;
+}
+
+#landingContainer .guild-brand h1 {
+    margin: 0;
+    color: #fff0d7;
+    font-family: Georgia, 'Pretendard Medium', serif;
+    font-size: clamp(23px, 4.1vw, 41px);
+    font-weight: 800;
+    letter-spacing: -.045em;
+    line-height: 1.15;
+    text-shadow: 0 2px 8px #24180f;
+    overflow-wrap: anywhere;
+}
+
+#landingContainer .guild-brand p {
+    margin: 7px 0 0;
+    color: #f0d9b1;
+    font-size: 13px;
+    text-shadow: 0 1px 4px #000;
+}
+
+#landingContainer #rightContainer {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 2;
+    align-items: flex-end;
+    height: auto;
+    gap: 7px;
+}
+
+#landingContainer #user_content {
+    justify-content: flex-start;
+    gap: 9px;
+    min-width: 0;
+    padding: 7px 12px 7px 8px;
+}
+
+#landingContainer #user_content:focus-within,
+#landingContainer #user_content:hover {
+    background: #513824;
+}
+
+#landingContainer #user_text {
+    position: static;
+    min-width: 0;
+    display: block;
+    max-width: 125px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    letter-spacing: 0;
+    color: var(--guild-cream);
+    text-shadow: none;
+}
+
+#landingContainer #avatarContainer {
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    border-radius: 3px;
+    border: 1px solid #bc975d;
+    box-shadow: none;
+}
+
+#landingContainer #guildPlayerFace {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    image-rendering: pixelated;
+}
+
+#landingContainer #avatarOverlay {
+    inset: 0;
+    border-radius: 4px;
+    opacity: 1;
+    background: transparent;
+    color: transparent;
+}
+
+#landingContainer .guild-player-record {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    max-width: 100%;
+    border: 1px solid #ad8654;
+    border-radius: 4px;
+    color: var(--guild-cream);
+    background: #33271b;
+    box-shadow: 0 4px 13px #1b160c75, inset 0 0 0 2px #674a32;
+}
+
+#landingContainer .guild-player-label,
+#landingContainer .guild-player-times dt,
+#landingContainer .guild-record-link {
+    font-size: 11px;
+    color: #ddc39c;
+}
+
+#landingContainer .guild-player-times {
+    display: flex;
+    margin: 8px 0;
+    font-variant-numeric: tabular-nums;
+}
+
+#landingContainer .guild-player-times > div {
+    display: grid;
+    gap: 3px;
+    padding: 0 13px;
+    border-left: 1px solid #806348;
+}
+
+#landingContainer .guild-player-times dd {
+    margin: 0;
+    color: var(--guild-cream);
+    font-size: 13px;
+    font-weight: 750;
+}
+
+#landingContainer .guild-record-link {
+    box-sizing: border-box;
+    flex-basis: 100%;
+    padding: 5px 8px 6px;
+    border-top: 1px solid #70523a;
+}
+
+#landingContainer .guild-record-link:not(:has(> :not([hidden]))) {
+    display: none;
+}
+
+#landingContainer #guildRecordStatus {
+    display: inline;
+    margin: 0 6px 0 0;
+    line-height: 1.35;
+}
+
+#landingContainer #guildRecordStatus[hidden],
+#landingContainer #guildRecordLinkForm[hidden] {
+    display: none;
+}
+
+#landingContainer .guild-record-link button,
+#landingContainer #guildRecordCode {
+    min-height: 25px;
+    padding: 2px 6px;
+    border: 1px solid #ab8558;
+    border-radius: 3px;
+    background: #4e3725;
+    color: var(--guild-cream);
+    font: inherit;
+}
+
+#landingContainer #guildRecordLinkForm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: 5px;
+}
+
+#landingContainer #guildRecordCode {
+    box-sizing: border-box;
+    min-width: 70px;
+    width: 105px;
+    flex: 1;
+}
+
+#landingContainer #mediaContent {
+    width: auto;
+    height: auto;
+    margin: 0;
+}
+
+#landingContainer #internalMedia {
+    gap: 6px;
+}
+
+#landingContainer .landingTool,
+#landingContainer .landingTool > button {
+    height: 35px;
+}
+
+#landingContainer .landingTool > button {
+    width: 35px;
+    justify-content: center;
+    border: 1px solid #aa8153;
+    border-radius: 4px;
+    background: #38291df2;
+    color: var(--guild-cream);
+    cursor: pointer;
+}
+
+#landingContainer .landingTool > button:not(:disabled):hover {
+    background: #5a3d28;
+}
+
+#landingContainer .landingTool .landingToolIcon {
+    width: 17px;
+    height: 17px;
+    fill: currentColor;
+}
+
+#landingContainer #settingsSVG {
+    stroke: currentColor;
+}
+
+#landingContainer .landingToolTooltip {
+    background: var(--guild-wood);
+    color: var(--guild-cream);
+}
+
+#landingContainer .landingToolTooltip::after {
+    border-left-color: var(--guild-wood);
+}
+
+#landingContainer #launcherNotice {
+    position: absolute;
+    inset: 14px auto auto 14px;
+    box-sizing: border-box;
+    width: min(380px, calc(100% - 190px));
+    margin: 0;
+    color: var(--guild-cream);
+    border: 1px solid #a48052;
+    background: #38291df2;
+}
+
+#landingContainer > #lower {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+    padding: clamp(18px, 3.4vw, 36px);
+    background: repeating-linear-gradient(0deg, #80613a07 0 1px, transparent 1px 4px),
+        radial-gradient(ellipse at 30% 15%, #f8ecd3, var(--guild-paper) 67%, #d7bb89);
+    box-shadow: inset 0 0 0 5px #efdcb5, inset 0 0 0 6px #ae8759, inset 0 0 25px #a67c4055;
+    color: var(--guild-ink);
+}
+
+#landingContainer > #lower::before,
+#landingContainer > #lower::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    width: 6px;
+    height: 6px;
+    background: #9e7243;
+    transform: rotate(45deg);
+}
+
+#landingContainer > #lower::before { left: 6px; }
+#landingContainer > #lower::after { right: 6px; }
+
+#landingContainer > #lower > :is(#left, #center, #right) {
+    display: block;
+    width: auto;
+    height: auto;
+    min-width: 0;
+}
+
+#landingContainer .guild-server-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 9px;
+}
+
+#landingContainer .guild-server-header h2 {
+    min-width: 0;
+    margin: 0;
+    line-height: 1.15;
+}
+
+#landingContainer #server_selection_button {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--guild-ink);
+    font-family: Georgia, 'Pretendard Medium', serif;
+    font-size: clamp(20px, 3.2vw, 32px);
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: -.045em;
+    text-shadow: none;
+}
+
+#landingContainer #server_selection_button::after {
+    content: '';
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin-left: 9px;
+    border: solid #795d41;
+    border-width: 0 1px 1px 0;
+    transform: translateY(-3px) rotate(45deg);
+}
+
+#landingContainer #server_selection_button:hover {
+    color: #714a2d;
+}
+
+#landingContainer #refreshMinecraftServerStatus {
+    flex: 0 0 32px;
+    height: 32px;
+    justify-content: center;
+    margin: 0;
+    border: 1px solid #a98860;
+    border-radius: 4px;
+    background: #f4e7cb;
+    color: #59432c;
+    cursor: pointer;
+}
+
+#landingContainer #refreshMinecraftServerStatus #serverRefreshSVG {
+    stroke: currentColor;
+    width: 15px;
+    height: 15px;
+}
+
+#landingContainer #refreshMinecraftServerStatus:not(:disabled):hover {
+    background: #fff1d5;
+}
+
+#landingContainer #server_status_wrapper {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 8px 0 0;
+    color: #32573d;
+    font-size: 13px;
+    font-weight: 750;
+}
+
+#landingContainer #server_status_light {
+    width: 7px;
+    height: 7px;
+    margin: 0;
+    border-radius: 50%;
+    background-color: #806c52;
+}
+
+#landingContainer #server_status_light[data-state="offline"] {
+    background-color: #ac4c3a;
+}
+
+#landingContainer #server_status_light[data-state="offline"] + #landingPlayerLabel {
+    color: #852f25;
+}
+
+#landingContainer #server_status_light:is([data-state="pending"], [data-state="unconfigured"]) + #landingPlayerLabel {
+    color: #6b5035;
+}
+
+#landingContainer .guild-server-metrics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin: 17px 0 5px;
+    padding: 13px 0;
+    border-block: 1px solid #a9875e;
+}
+
+#landingContainer .guild-server-metrics > div + div {
+    padding-left: 13px;
+    border-left: 1px solid #b69b75;
+}
+
+#landingContainer .guild-server-metrics dt,
+#landingContainer #launcherProfileControls > label {
+    color: #59402a;
+    font-size: 12px;
+    font-weight: 750;
+    letter-spacing: 0;
+    text-shadow: none;
+}
+
+#landingContainer :is(#player_count, #server_status_ping) {
+    position: static;
+    margin: 4px 0 0;
+    color: var(--guild-ink);
+    font-size: clamp(19px, 2.5vw, 27px);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.16;
+    white-space: nowrap;
+    text-shadow: none;
+}
+
+#landingContainer #launcherProfileControls {
+    top: 0;
+    display: grid;
+    gap: 6px;
+}
+
+#landingContainer #launcherProfile {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 36px;
+    padding: 4px 9px;
+    border: 1px solid #9d7950;
+    border-radius: 4px;
+    color: var(--guild-ink);
+    background: #fbf0d7;
+    color-scheme: light;
+    text-shadow: none;
+}
+
+#landingContainer > #lower > #right :is(#launch_content, #launch_details) {
+    top: 0;
+    width: 100%;
+    min-height: 50px;
+}
+
+#landingContainer #launch_button {
+    flex: 1;
+    min-height: 49px;
+    padding: 6px 14px;
+    border: 1px solid #213c2e;
+    border-radius: 4px;
+    color: #fff1d4;
+    background: linear-gradient(#466d52, var(--guild-green));
+    box-shadow: inset 0 0 0 1px #9bab7280, 0 2px 0 #a38559;
+    font: 700 22px Georgia, serif;
+    letter-spacing: .08em;
+    text-shadow: none;
+}
+
+#landingContainer #launch_button:not(:disabled):hover {
+    background: linear-gradient(#527b5c, #3c604a);
+}
+
+#landingContainer #launch_button:disabled {
+    opacity: .55;
+}
+
+#landingContainer #launch_details {
+    box-sizing: border-box;
+    align-items: center;
+    gap: 10px;
+    padding: 8px;
+    border: 1px solid #a38057;
+    border-radius: 4px;
+    background: #f6e9ca;
+    color: var(--guild-ink);
+}
+
+#landingContainer #launch_progress_label {
+    flex: 0 0 45px;
+    min-width: 0;
+    text-align: start;
+    font-size: 16px;
+    letter-spacing: 0;
+    text-shadow: none;
+    font-variant-numeric: tabular-nums;
+}
+
+#landingContainer #launch_details_right {
+    flex: 1;
+    gap: 5px;
+    min-width: 0;
+}
+
+#landingContainer #launch_progress[value] {
+    width: 100%;
+    height: 4px;
+}
+
+#landingContainer #launch_progress[value]::-webkit-progress-bar {
+    border-radius: 3px;
+    background: #d8c5a0;
+}
+
+#landingContainer #launch_progress[value]::-webkit-progress-value {
+    border-radius: 3px;
+    background: var(--guild-green);
+}
+
+#landingContainer #launch_details_text {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: #503b29;
+    letter-spacing: 0;
+    text-shadow: none;
+}
+
+#landingContainer .guild-footer {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-inline: 5px;
+    color: #dfc69e;
+    font-size: 11px;
+}
+
+#landingContainer > #newsContainer {
+    left: 0;
+    bottom: 0;
+    height: auto;
+    overflow: clip;
+}
+
+#landingContainer #mojangStatusWrapper {
+    align-items: center;
+    gap: 7px;
+}
+
+#landingContainer #mojang_status_icon {
+    order: -1;
+    margin: 0;
+    font-size: 15px;
+    line-height: 1;
+}
+
+#landingContainer #mojangStatusTooltip {
+    left: 0;
+    bottom: calc(100% + 9px);
+    margin: 0;
+    transform: none;
+    border: 1px solid #a48052;
+    background: var(--guild-wood);
+}
+
+#landingContainer #mojangStatusTooltip::after {
+    left: 12px;
+    border-top-color: var(--guild-wood);
+}
+
+#landingContainer :is(button, select):focus-visible {
+    outline: 2px solid #825827;
+    outline-offset: 2px;
+}
+
+#landingContainer #upper button:focus-visible {
+    outline-color: #f2ca88;
+}
+
+@media (max-width: 680px) {
+    #landingContainer {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(230px, 1fr) auto 34px;
+        row-gap: var(--guild-gap);
+        padding-inline: 7px;
+    }
+
+    #landingContainer .guild-player-block {
+        inset: auto 12px 15px;
+        gap: 8px;
+    }
+
+    #landingContainer .guild-brand {
+        gap: 11px;
+    }
+
+    #landingContainer .guild-player-times > div {
+        padding-inline: 8px;
+    }
+}
+
+@media (min-width: 681px) and (max-height: 400px) {
+    #landingContainer {
+        grid-template-rows: minmax(340px, 1fr) 36px;
+    }
+}

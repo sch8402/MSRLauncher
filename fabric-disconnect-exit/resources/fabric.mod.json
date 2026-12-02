@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "msrgirin_disconnect_exit",
+  "version": "1.0.0",
+  "name": "Msrgirin Disconnect and Exit",
+  "environment": "client",
+  "mixins": ["msrgirin-disconnect-exit.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.3",
+    "java": ">=25"
+  }
+}
