@@ -688,6 +688,72 @@ const GAME_LAUNCH_REGEX = /^\[.+\]: (?:MinecraftForge .+ Initialized|ModLauncher
 const MIN_LINGER = 5000
 
 function launchWindowsGame(builder, logger){
+    // MSR_WINDOW_LIFECYCLE_V2
+    if (!remote.app.isPackaged || ConfigManager.getReopenAfterGame()) {
+        const client = proc = builder.build()
+        const launcherWindow = remote.getCurrentWindow()
+        let started = false
+
+        const restoreLauncher = () => {
+            if (!launcherWindow.isDestroyed()) {
+                launcherWindow.show()
+                if (launcherWindow.isMinimized()) {
+                    launcherWindow.restore()
+                }
+                launcherWindow.focus()
+            }
+        }
+
+        client.ref()
+
+        client.once('spawn', () => {
+            if (proc !== client) return
+
+            started = true
+            appendLaunchRecord('Java started - launcher hidden')
+
+            if (!launcherWindow.isDestroyed()) {
+                launcherWindow.hide()
+            }
+        })
+
+        client.once('error', err => {
+            if (proc !== client) return
+
+            proc = null
+            restoreLauncher()
+            logger.error('Java process failed to start.', err)
+
+            showLaunchFailure(
+                'Java execution failed',
+                'Check Java settings and try again.',
+                launchSelectedProfile
+            )
+        })
+
+        client.once('close', (code, signal) => {
+            if (proc !== client) return
+
+            proc = null
+            restoreLauncher()
+            toggleLaunchArea(false)
+
+            appendLaunchRecord(
+                'Game exited - launcher restored: ' +
+                (Number.isInteger(code) ? code : 'unknown')
+            )
+
+            if (!started || code !== 0) {
+                showLaunchFailure(
+                    'Game exited unexpectedly',
+                    'Check Minecraft logs and recent MOD changes.',
+                    launchSelectedProfile
+                )
+            }
+        })
+
+        return
+    }
     const client = proc = builder.build()
     let windowConfirmed = false
     const onGameWindowReady = (_event, pid) => {

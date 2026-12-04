@@ -6,7 +6,7 @@ const path = require('path')
 const ConfigManager = require('./configmanager')
 const bundledDistribution = require('../../distribution.json')
 
-exports.REMOTE_DISTRO_URL = 'https://msrgirin-launcher-distribution.hospitableartichoke8.chatgpt.site/distribution.json'
+exports.REMOTE_DISTRO_URL = 'https://msrgirin.duckdns.org:8443/distribution.json'
 
 class VanillaDistributionAPI extends DistributionAPI {
     sourceAddress(){
