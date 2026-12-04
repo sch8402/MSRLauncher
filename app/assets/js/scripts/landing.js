@@ -144,8 +144,8 @@ async function getEffectiveJavaOptions(server){
 }
 
 const launcherProfile = document.getElementById('launcherProfile')
-launcherProfile.value = localStorage.getItem('msrgirin.launchProfile') === 'fabric' ? 'fabric' : 'vanilla'
-launcherProfile.addEventListener('change', () => localStorage.setItem('msrgirin.launchProfile', launcherProfile.value))
+launcherProfile.value = 'fabric'
+launcherProfile.disabled = true
 
 const launcherNotice = document.getElementById('launcherNotice')
 const launcherNoticeMessage = document.getElementById('launcherNoticeMessage')
@@ -206,7 +206,7 @@ async function launchSelectedProfile(){
         return
     }
     button.disabled = true
-    appendLaunchRecord('실행 요청 · ' + (launcherProfile.value === 'fabric' ? 'Fabric' : '바닐라'), true)
+    appendLaunchRecord('실행 요청 · MSR Fabric', true)
     setLaunchDetails(Lang.queryJS('landing.launch.pleaseWait'))
     toggleLaunchArea(true)
     loggerLanding.info('Launching game..')
@@ -271,7 +271,7 @@ document.getElementById('screenshotFolderButton').onclick = async event => {
             throw new Error('No Minecraft profile is selected.')
         }
         const base = path.resolve(ConfigManager.getInstanceDirectory())
-        const folder = path.resolve(gameDirectory(base, serverId, launcherProfile.value === 'fabric'), 'screenshots')
+        const folder = path.resolve(gameDirectory(base, serverId, true), 'screenshots')
         const relative = path.relative(base, folder)
         if(relative.split(path.sep)[0] === '..' || path.isAbsolute(relative)){
             throw new Error('The screenshot directory is outside the game data folder.')
@@ -801,6 +801,7 @@ async function inspectGameAssets(server, onStage){
 }
 
 async function repairSelectedGameProfile(profile, showStatus){
+    profile = 'fabric'
     if(gameFileWorkActive || proc || document.getElementById('launch_button').disabled || settingsDistributionApply.disabled){
         showStatus('다른 런처 작업 또는 게임 실행이 끝난 뒤 다시 시도하세요.')
         return
@@ -843,7 +844,7 @@ async function runGameLaunch(login, connectAddress){
     // launching the game.
 
     const loggerLaunchSuite = LoggerUtil.getLogger('LaunchSuite')
-    const useFabric = launcherProfile.value === 'fabric'
+    const useFabric = true
 
     appendLaunchRecord('배포 설정 확인')
     setLaunchDetails(Lang.queryJS('landing.dlAsync.loadingServerInfo'))

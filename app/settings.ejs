@@ -332,11 +332,10 @@
                 <p class="settingsFileSelDesc settingsMaintenanceStatus" id="settingsDistributionStatus" role="status"></p>
             </div>
             <div class="settingsFileSelContainer settingsMaintenance">
-                <label class="settingsFieldTitle settingsFileSelTitle" for="settingsRepairProfile">프로필 파일 복구</label>
+                <label class="settingsFieldTitle settingsFileSelTitle" for="settingsRepairProfile">MSR 게임 파일 복구</label>
                 <div class="settingsFileSelActions settingsMaintenanceRow settingsMaintenanceRowCompact">
-                    <select class="settingsFileSelVal settingsMaintenanceInput" id="settingsRepairProfile" aria-describedby="settingsRepairHelp settingsRepairStatus">
-                        <option value="vanilla">바닐라</option>
-                        <option value="fabric">Fabric</option>
+                    <select class="settingsFileSelVal settingsMaintenanceInput" id="settingsRepairProfile" disabled aria-describedby="settingsRepairHelp settingsRepairStatus">
+                        <option value="fabric" selected>MSR 전용 (Fabric)</option>
                     </select>
                     <button type="button" class="settingsFileSelButton" id="settingsRepairRun">검사 및 복구</button>
                 </div>

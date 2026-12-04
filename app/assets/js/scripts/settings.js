@@ -1602,12 +1602,12 @@ settingsRepairRun.onclick = async () => {
     settingsRepairRun.disabled = true
     settingsRepairProfile.disabled = true
     try {
-        await repairSelectedGameProfile(settingsRepairProfile.value, message => {
+        await repairSelectedGameProfile('fabric', message => {
             settingsRepairStatus.textContent = message
         })
     } finally {
         settingsRepairRun.disabled = false
-        settingsRepairProfile.disabled = false
+        settingsRepairProfile.disabled = true
     }
 }
 
@@ -1624,7 +1624,7 @@ async function prepareSettings(first = false) {
         settingsDistributionURL.placeholder = defaultLauncherDistribution
     }
     if(!settingsRepairRun.disabled){
-        settingsRepairProfile.value = launcherProfile.value
+        settingsRepairProfile.value = 'fabric'
     }
     settingsLaunchRecord.value = readLaunchRecord()
     if(first){
